@@ -1,0 +1,34 @@
+.excalidraw .FontPicker__container {
+  display: grid;
+  grid-template-columns: calc(1rem + 3 * var(--default-button-size)) 1rem 1fr;
+  align-items: center;
+}
+.excalidraw--mobile.excalidraw .FontPicker__container {
+  max-width: calc(2rem + 4 * var(--default-button-size));
+}
+
+.excalidraw .FontPicker__container--compact {
+  display: block;
+  grid-template-columns: none;
+}
+.excalidraw .FontPicker__top-picks-slots {
+  display: flex;
+  gap: inherit;
+}
+.excalidraw .FontPicker__top-picks .top-picks-dnd__pick.is-dnd-target {
+  transform: scale(1.1);
+  border-color: var(--color-primary);
+}
+.excalidraw .FontPicker__top-pick-sample {
+  font-size: 1rem;
+  line-height: 1;
+}
+.excalidraw .FontPicker__tip {
+  margin-top: 0.5rem;
+}
+
+.excalidraw-font-dnd-ghost-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

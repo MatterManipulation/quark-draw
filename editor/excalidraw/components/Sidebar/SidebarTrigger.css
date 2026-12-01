@@ -1,0 +1,81 @@
+.excalidraw .sidebar-trigger {
+  justify-content: center;
+  padding: 0.625rem;
+  box-sizing: border-box;
+  border-radius: var(--border-radius-lg);
+  cursor: pointer;
+  color: var(--button-color, var(--color-on-surface));
+  font-family: var(--matter-font);
+  border: none;
+  box-shadow: 0 0 0 1px var(--default-border-color);
+  background-color: var(--color-surface-low);
+  width: auto;
+  height: var(--lg-button-size);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  line-height: 0;
+  font-size: 0.75rem;
+  letter-spacing: 0.4px;
+}
+.excalidraw .sidebar-trigger svg {
+  width: var(--button-width, var(--lg-icon-size));
+  height: var(--button-height, var(--lg-icon-size));
+}
+.excalidraw .sidebar-trigger:hover {
+  background-color: var(--button-hover-bg, var(--island-bg-color));
+  border-color: var(--button-hover-border, var(--button-border, var(--default-border-color)));
+  color: var(--button-hover-color, var(--button-color, var(--text-primary-color, inherit)));
+}
+.excalidraw .sidebar-trigger:active {
+  background-color: var(--button-active-bg, var(--island-bg-color));
+  border-color: var(--button-active-border, var(--color-primary-darkest));
+}
+.excalidraw .sidebar-trigger.active,
+.excalidraw .sidebar-trigger.ToolIcon--checked {
+  background-color: var(--button-selected-bg, var(--color-surface-primary-container));
+  border-color: var(--button-selected-border, var(--color-surface-primary-container));
+}
+.excalidraw .sidebar-trigger.active:hover,
+.excalidraw .sidebar-trigger.ToolIcon--checked:hover {
+  background-color: var(--button-selected-hover-bg, var(--color-surface-primary-container));
+}
+.excalidraw .sidebar-trigger.active svg,
+.excalidraw .sidebar-trigger.ToolIcon--checked svg {
+  color: var(--button-color, var(--color-on-primary-container));
+}
+.excalidraw--mobile.excalidraw .sidebar-trigger {
+  width: var(--mobile-action-button-size, var(--default-button-size));
+  height: var(--mobile-action-button-size, var(--default-button-size));
+}
+
+.excalidraw .sidebar-trigger:active {
+  box-shadow: 0 0 0 1px var(--color-brand-active);
+}
+.excalidraw--mobile.excalidraw .sidebar-trigger {
+  width: var(--mobile-action-button-size, 2rem);
+  height: var(--mobile-action-button-size, 2rem);
+}
+
+.excalidraw .sidebar-trigger svg {
+  width: var(--lg-icon-size);
+  height: var(--lg-icon-size);
+}
+.excalidraw .sidebar-trigger__label-element {
+  align-self: flex-start;
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+}
+.excalidraw .default-sidebar-trigger .sidebar-trigger__label {
+  display: block;
+  white-space: nowrap;
+}
+.excalidraw.excalidraw--mobile .default-sidebar-trigger .sidebar-trigger__label {
+  display: none;
+}

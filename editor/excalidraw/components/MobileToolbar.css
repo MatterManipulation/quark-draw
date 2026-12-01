@@ -1,0 +1,63 @@
+.excalidraw .mobile-toolbar {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  padding: 0px;
+  gap: 4px;
+  border-radius: var(--space-factor);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  justify-content: space-between;
+}
+.excalidraw .mobile-toolbar::-webkit-scrollbar {
+  display: none;
+}
+.excalidraw .mobile-toolbar .ToolIcon {
+  min-width: 2rem;
+  min-height: 2rem;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.excalidraw .mobile-toolbar .ToolIcon .ToolIcon__icon {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+.excalidraw .mobile-toolbar .ToolIcon .ToolIcon__icon:hover {
+  background-color: transparent;
+}
+.excalidraw .mobile-toolbar .ToolIcon.ToolIcon--checked .ToolIcon__icon:hover {
+  background-color: var(--color-surface-primary-container);
+}
+.excalidraw .mobile-toolbar .ToolIcon svg {
+  width: 1rem;
+  height: 1rem;
+}
+.excalidraw .mobile-toolbar .App-toolbar__extra-tools-dropdown {
+  min-width: 160px;
+  z-index: var(--zIndex-layerUI);
+  /* No taller than the room above the bar, under the board's top row: it
+     scrolls in that room (MobileToolbar.tsx). */
+  max-height: var(--radix-dropdown-menu-content-available-height);
+  overflow-y: auto;
+}
+.excalidraw .mobile-toolbar-separator {
+  width: 1px;
+  height: 24px;
+  background: var(--default-border-color);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+.excalidraw .mobile-toolbar-undo {
+  display: flex;
+  align-items: center;
+}
+.excalidraw .mobile-toolbar-undo .ToolIcon {
+  min-width: 32px;
+  min-height: 32px;
+  width: 32px;
+  height: 32px;
+}

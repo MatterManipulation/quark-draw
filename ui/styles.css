@@ -1,0 +1,324 @@
+/* ━━ The window ━━ */
+.draw-main {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+}
+.draw-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+}
+
+/* ━━ The sidebar: as dense as Matter's other lists ━━ */
+.draw-sidebar {
+  /* Each computer's name (Matter's, from OnEach) starts where the rows' titles do. */
+  --matter-computer-inset: 8px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 6px 16px;
+}
+.draw-find {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+.draw-search {
+  flex: 1;
+}
+.draw-sidebar-problem {
+  padding: 2px 8px 6px;
+}
+.draw-sidebar-state {
+  padding: 4px 8px;
+}
+.draw-boards {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.draw-board {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+/* A name that failed, under its row, with the call to let it go. */
+.draw-board-said {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 4px 8px;
+}
+.draw-board-said > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.draw-board-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 30px 4px 8px;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: none;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--matter-motion-quick),
+    color var(--matter-motion-quick);
+}
+.draw-board-open:hover {
+  background: color-mix(in srgb, var(--matter-text) 6%, transparent);
+  color: var(--matter-text);
+}
+.draw-board-open[aria-current="page"] {
+  background: color-mix(in srgb, var(--matter-accent) 15%, transparent);
+  color: var(--matter-text-strong);
+}
+.draw-board-open:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--matter-accent) 65%, transparent);
+}
+.draw-board-title {
+  flex: 1;
+  min-width: 4em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draw-board-at {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--matter-text-faint);
+  white-space: nowrap;
+}
+/* The row's menu button, where the eye already is: the row under the
+   pointer, the keyboard in it, or its menu open. Its room is the row's at
+   rest too, so reaching for a row moves nothing in it. */
+.draw-row-menu {
+  position: absolute;
+  right: 4px;
+  /* Centred on the row's first line, the name, whatever shows under it. */
+  top: 14px;
+  translate: 0 -50%;
+  opacity: 0;
+  transition: opacity var(--matter-motion-quick);
+}
+.draw-board:hover > .draw-row-menu,
+.draw-board:focus-within > .draw-row-menu,
+.draw-board[data-menu] > .draw-row-menu {
+  opacity: 1;
+}
+.draw-rename {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ━━ One board ━━ */
+.draw-editor {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+}
+/* A board to look at takes no input: a press reaches whatever holds it. */
+.draw-editor[data-still] {
+  pointer-events: none;
+}
+.draw-held {
+  height: 100%;
+  min-height: 0;
+}
+/* A commit that failed, in one line over the board's foot. */
+.draw-said {
+  position: absolute;
+  left: 50%;
+  bottom: 56px;
+  translate: -50% 0;
+  max-width: min(480px, calc(100% - 32px));
+  pointer-events: none;
+}
+.draw-said:empty {
+  display: none;
+}
+.draw-said > :not(.draw-said-saving) {
+  padding: 6px 10px;
+  border-radius: var(--matter-radius);
+  background: var(--matter-raised);
+  pointer-events: auto;
+}
+.draw-said-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.draw-said-problem {
+  margin: 0;
+}
+
+/* The editor's controls take Matter's theme in its own stylesheet
+   (editor/excalidraw/css/styles.css). The window shows through the board's
+   ground. */
+.draw-editor .excalidraw {
+  background: transparent;
+}
+
+/* ━━ Live items: a tile the editor places, drawn by the item's owner ━━ */
+/* One surface of its own, as Matter makes a gluon's box wherever it is held:
+   the window's colour, solid even where the window is glass, under the head
+   and the owner's view, so no frame shows inside the frame and nothing under
+   the tile shows through it. */
+.draw-live {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--matter-radius);
+  background: var(--matter-solid-window, var(--matter-raised));
+  font-size: 13px;
+}
+/* Its edge lies over what it holds, so its picture has the whole tile. */
+.draw-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--matter-border);
+  border-radius: inherit;
+  pointer-events: none;
+  transition: border-color var(--matter-motion-quick);
+}
+/* In use: its keys and presses are its own. */
+.draw-live[data-active]::after {
+  border-color: color-mix(in srgb, var(--matter-accent) 70%, transparent);
+}
+.draw-live[data-hover]::after {
+  border-color: color-mix(in srgb, var(--matter-accent) 40%, var(--matter-border));
+}
+/* The head: the item's name, whose it is, and Done while it is in use. Its
+   height is the editor's (LIVE_HEAD); at rest it is scaled with the tile's
+   picture, in the room that leaves it. */
+.draw-live-head-room {
+  flex: none;
+  background: var(--matter-raised);
+}
+.draw-live-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 10px;
+  border-bottom: 1px solid var(--matter-border-subtle);
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+  transform-origin: top left;
+}
+.draw-live-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--matter-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draw-live-owner {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draw-live-done {
+  flex: none;
+}
+.draw-live-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+}
+/* At rest, its owner's preview as a picture: laid out at the editor's width
+   for one (LIVE_WIDE) and shown at the tile's. */
+.draw-live-preview {
+  overflow: hidden;
+  transform-origin: top left;
+}
+.draw-live-unframed {
+  margin: -1px;
+}
+/* Far out, its name alone, on a ground of its own: sized to its tile, so a
+   small one still reads. */
+.draw-live-card {
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  background: var(--matter-raised);
+  container-type: inline-size;
+}
+.draw-live-card-name {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--matter-text);
+  font-size: clamp(7px, 11cqw, 13px);
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* Add from a quark: the toolbar's tool, and the board's list beside it,
+   drawn on the board where `panelAt` says, over the editor's controls and
+   under its dialogs. */
+.draw-add {
+  display: flex;
+}
+.draw-add-panel {
+  position: absolute;
+  z-index: 200;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 10px 14px 12px;
+  border-radius: var(--matter-radius);
+  background: var(--matter-raised);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--matter-shadow-color) 30%, transparent);
+}
+.draw-add-full {
+  margin: 8px 0 0;
+  color: var(--matter-text-secondary);
+  font-size: 12.5px;
+}
+
+/* ━━ Under a finger ━━
+   As Matter's own frame (`pointer: coarse`): a board's row is 40 high, and
+   its menu button, which a finger can't find by hovering, is always in sight,
+   with room of its own at the row's end so it never lies over the row's time. */
+@media (pointer: coarse) {
+  .draw-board-open {
+    min-height: 40px;
+    align-items: center;
+    padding-right: 48px;
+  }
+  .draw-row-menu {
+    top: 20px;
+    opacity: 1;
+  }
+}

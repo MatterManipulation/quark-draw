@@ -1,0 +1,62 @@
+.excalidraw .Checkbox {
+  margin: 4px 0.3em;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.excalidraw .Checkbox:hover:not(.is-checked) .Checkbox-box:not(:focus) {
+  box-shadow: 0 0 0 2px var(--matter-accent);
+}
+.excalidraw .Checkbox:hover:not(.is-checked) .Checkbox-box:not(:focus) svg {
+  display: block;
+  opacity: 0.3;
+}
+.excalidraw .Checkbox:active .Checkbox-box {
+  box-shadow: 0 0 2px 1px inset var(--matter-accent) !important;
+}
+.excalidraw .Checkbox:hover .Checkbox-box {
+  background-color: color-mix(in srgb, var(--matter-accent) 8%, transparent);
+}
+.excalidraw .Checkbox.is-checked .Checkbox-box {
+  background-color: color-mix(in srgb, var(--matter-accent) 18%, transparent);
+}
+.excalidraw .Checkbox.is-checked .Checkbox-box svg {
+  display: block;
+}
+.excalidraw .Checkbox.is-checked:hover .Checkbox-box {
+  background-color: color-mix(in srgb, var(--matter-accent) 28%, transparent);
+}
+.excalidraw .Checkbox .Checkbox-box {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  flex: 0 0 auto;
+  margin: 0 1em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 2px var(--matter-accent);
+  background-color: transparent;
+  border-radius: 4px;
+  color: var(--matter-accent);
+  border: 0;
+}
+.excalidraw .Checkbox .Checkbox-box:focus {
+  box-shadow: 0 0 0 3px var(--matter-accent);
+}
+.excalidraw .Checkbox .Checkbox-box svg {
+  display: none;
+  width: 16px;
+  height: 16px;
+  stroke-width: 3px;
+}
+.excalidraw .Checkbox .Checkbox-label {
+  display: flex;
+  align-items: center;
+}
+.excalidraw .Checkbox .excalidraw-tooltip-icon {
+  width: 1em;
+  height: 1em;
+}

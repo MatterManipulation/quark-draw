@@ -1,0 +1,54 @@
+.excalidraw .Toast {
+  animation: draw-Toast-fade-in 0.5s;
+  min-width: 220px;
+  max-width: min(360px, 100vw - 32px);
+  border-radius: var(--border-radius-lg);
+  border: 1px solid var(--default-border-color);
+  background-color: var(--island-bg-color);
+  color: var(--text-primary-color);
+  padding: 0.5rem 0.75rem;
+  box-shadow: 0 0 0 1px var(--color-surface-lowest);
+  box-sizing: border-box;
+  cursor: default;
+  pointer-events: none;
+}
+.excalidraw .Toast .Toast__message {
+  font-family: var(--matter-font);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  text-align: center;
+  padding: 0 1.6rem;
+  white-space: pre-wrap;
+}
+.excalidraw .Toast .Toast__progress-bar {
+  margin-top: 0.35rem;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--button-gray-2);
+  overflow: hidden;
+}
+.excalidraw .Toast .Toast__progress-bar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--color-primary);
+}
+.excalidraw .Toast .close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0.4rem;
+  pointer-events: auto;
+}
+.excalidraw .Toast .close .ToolIcon__icon {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+@keyframes draw-Toast-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

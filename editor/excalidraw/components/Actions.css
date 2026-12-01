@@ -1,0 +1,325 @@
+.zoom-actions,
+.undo-redo-buttons {
+  background-color: var(--color-surface-low);
+  border-radius: var(--border-radius-lg);
+  box-shadow: 0 0 0 1px var(--color-surface-lowest);
+}
+
+.zoom-actions {
+  display: flex;
+  align-items: center;
+}
+
+.zoom-button,
+.undo-redo-buttons button,
+.minimap-toggle-button {
+  border-radius: 0 !important;
+  font-size: 0.875rem !important;
+  width: var(--lg-button-size);
+  height: var(--lg-button-size);
+}
+.zoom-button svg,
+.undo-redo-buttons button svg,
+.minimap-toggle-button svg {
+  width: var(--lg-icon-size) !important;
+  height: var(--lg-icon-size) !important;
+}
+.zoom-button .ToolIcon__icon,
+.undo-redo-buttons button .ToolIcon__icon,
+.minimap-toggle-button .ToolIcon__icon {
+  width: 100%;
+  height: 100%;
+}
+
+.reset-zoom-button {
+  border-left: 0 !important;
+  border-right: 0 !important;
+  padding: 0 0.625rem !important;
+  width: 3.75rem !important;
+  justify-content: center;
+  color: var(--text-primary-color);
+}
+.zoom-actions .reset-zoom-button:hover:not(:active) {
+  background-color: var(--button-hover-bg);
+}
+
+.reset-zoom-button-wrapper {
+  transition: transform var(--zen-mode-transition-duration) ease-in-out;
+}
+
+.zoom-out-button-wrapper,
+.zoom-in-button-wrapper {
+  transition:
+    opacity var(--zen-mode-transition-duration) ease-in-out,
+    visibility var(--zen-mode-transition-duration);
+}
+.zoom-out-button-wrapper .zoom-button,
+.zoom-in-button-wrapper .zoom-button {
+  transition: visibility var(--zen-mode-transition-duration);
+}
+
+.zoom-out-button {
+  border-top-left-radius: var(--border-radius-lg) !important;
+  border-bottom-left-radius: var(--border-radius-lg) !important;
+}
+.zoom-out-button .ToolIcon__icon {
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+}
+
+.zoom-in-button {
+  border-top-right-radius: var(--border-radius-lg) !important;
+  border-bottom-right-radius: var(--border-radius-lg) !important;
+}
+.zoom-in-button .ToolIcon__icon {
+  border-top-left-radius: 0 !important;
+  border-bottom-left-radius: 0 !important;
+}
+
+.excalidraw .zoom-actions .zoom-menu-trigger {
+  width: 3.75rem;
+  height: var(--lg-button-size);
+  padding: 0 0.625rem;
+  border: 0;
+  background-color: transparent;
+  color: var(--text-primary-color);
+  font-size: 0.875rem;
+}
+.excalidraw .zoom-actions .zoom-menu-trigger:hover,
+.excalidraw .zoom-actions .zoom-menu-trigger[data-state="open"] {
+  background-color: var(--button-hover-bg);
+}
+.excalidraw .zoom-actions .zoom-menu-trigger:active {
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+.excalidraw .zoom-actions .zoom-menu-trigger:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--color-brand-hover);
+}
+
+.minimap-toggle {
+  position: relative;
+  display: flex;
+}
+
+.minimap-announcement-dot {
+  position: absolute;
+  inset-inline-end: 5px;
+  bottom: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--color-primary);
+  pointer-events: none;
+}
+.minimap-announcement-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background-color: var(--color-primary);
+  animation: draw-minimap-announcement-pulse 1.6s ease-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .minimap-announcement-dot::after {
+    animation: none;
+  }
+}
+
+@keyframes draw-minimap-announcement-pulse {
+  from {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  to {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+.minimap-toggle-button.fillable.ToolIcon_type_toggle.ToolIcon--checked .ToolIcon__icon {
+  --icon-fill-color: var(--color-on-primary-container);
+}
+.minimap-toggle-button.fillable.ToolIcon_type_toggle.ToolIcon--checked .ToolIcon__icon svg {
+  fill: var(--icon-fill-color);
+}
+.minimap-toggle-button.ToolIcon_type_toggle.ToolIcon--checked .ToolIcon__icon {
+  background: var(--color-surface-primary-container);
+  --keybinding-color: var(--color-on-primary-container);
+}
+.minimap-toggle-button.ToolIcon_type_toggle.ToolIcon--checked .ToolIcon__icon svg {
+  color: var(--color-on-primary-container);
+}
+.minimap-toggle-button .ToolIcon__icon:hover {
+  background: var(--button-hover-bg);
+}
+.minimap-toggle-button .ToolIcon__icon:active {
+  background: var(--button-hover-bg);
+  border: 1px solid var(--button-active-border);
+}
+.minimap-toggle-button .ToolIcon__icon:active svg {
+  color: var(--color-on-primary-container);
+}
+.minimap-toggle-button .ToolIcon__icon[aria-disabled="true"] {
+  background: initial;
+  border: none;
+}
+.minimap-toggle-button .ToolIcon__icon[aria-disabled="true"] svg {
+  color: var(--color-disabled);
+}
+.minimap-toggle-button.ToolIcon_type_toggle:disabled {
+  cursor: default;
+  --keybinding-color: var(--color-disabled);
+}
+.minimap-toggle-button.ToolIcon_type_toggle:disabled .ToolIcon__icon svg {
+  color: var(--color-disabled);
+}
+.minimap-toggle-button.ToolIcon_type_toggle:disabled .ToolIcon__icon:hover,
+.minimap-toggle-button.ToolIcon_type_toggle:disabled .ToolIcon__icon:active {
+  background: initial;
+  border: none;
+}
+.minimap-toggle-button.ToolIcon_type_toggle:disabled .ToolIcon__icon:hover svg,
+.minimap-toggle-button.ToolIcon_type_toggle:disabled .ToolIcon__icon:active svg {
+  color: var(--color-disabled);
+}
+.minimap-toggle-button,
+.minimap-toggle-button .ToolIcon__icon {
+  border-radius: var(--border-radius-lg) !important;
+}
+
+.excalidraw .zoom-actions > :not(:last-child) .zoom-menu-trigger {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.zoom-actions > .minimap-toggle:not(:first-child) .minimap-toggle-button,
+.zoom-actions > .minimap-toggle:not(:first-child) .minimap-toggle-button .ToolIcon__icon {
+  border-start-start-radius: 0 !important;
+  border-end-start-radius: 0 !important;
+}
+
+.undo-redo-buttons .undo-button-container button {
+  border-top-left-radius: var(--border-radius-lg) !important;
+  border-bottom-left-radius: var(--border-radius-lg) !important;
+  border-right: 0 !important;
+}
+.undo-redo-buttons .undo-button-container button .ToolIcon__icon {
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+}
+.undo-redo-buttons .redo-button-container button {
+  border-top-right-radius: var(--border-radius-lg) !important;
+  border-bottom-right-radius: var(--border-radius-lg) !important;
+}
+.undo-redo-buttons .redo-button-container button .ToolIcon__icon {
+  border-top-left-radius: 0 !important;
+  border-bottom-left-radius: 0 !important;
+}
+
+.align-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.align-buttons__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.compact-shape-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
+  padding: 0.5rem;
+}
+.compact-shape-actions .compact-action-item {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 2.5rem;
+  pointer-events: auto;
+  --default-button-size: 2rem;
+}
+.compact-shape-actions .compact-action-item .compact-action-button {
+  width: var(--mobile-action-button-size);
+  height: var(--mobile-action-button-size);
+  border: none;
+  border-radius: var(--border-radius-lg);
+  color: var(--color-on-surface);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+  background: var(--mobile-action-button-bg);
+}
+.compact-shape-actions .compact-action-item .compact-action-button svg {
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+}
+.compact-shape-actions .compact-action-item .compact-action-button.active {
+  background: var(--color-surface-primary-container, var(--mobile-action-button-bg));
+}
+.compact-shape-actions .compact-action-item .compact-popover-content .popover-section {
+  margin-bottom: 1rem;
+}
+.compact-shape-actions .compact-action-item .compact-popover-content .popover-section:last-child {
+  margin-bottom: 0;
+}
+.compact-shape-actions
+  .compact-action-item
+  .compact-popover-content
+  .popover-section
+  .popover-section-title {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  margin-bottom: 0.5rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.compact-shape-actions .compact-action-item .compact-popover-content .popover-section .buttonList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.compact-shape-actions .ToolIcon .ToolIcon__icon {
+  width: var(--mobile-action-button-size);
+  height: var(--mobile-action-button-size);
+  background: var(--mobile-action-button-bg);
+}
+.compact-shape-actions .ToolIcon .ToolIcon__icon:hover {
+  background-color: transparent;
+}
+
+.compact-shape-actions-island {
+  width: fit-content;
+  overflow-x: hidden;
+}
+
+.mobile-shape-actions {
+  z-index: 999;
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  width: 100%;
+  background: transparent;
+  border-radius: var(--border-radius-lg);
+  box-shadow: none;
+  overflow: none;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.shape-actions-theme-scope {
+  --button-border: transparent;
+  --button-bg: var(--color-surface-mid);
+}
+
+.excalidraw.theme--dark .shape-actions-theme-scope {
+  --button-bg: var(--color-surface-high);
+}

@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUncheckedSideEffectImports": false,
+    "jsx": "react-jsx",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "types": ["node"],
+    "paths": {
+      "@excalidraw/common": ["./editor/common/src/index.ts"],
+      "@excalidraw/common/*": ["./editor/common/src/*"],
+      "@excalidraw/element": ["./editor/element/src/index.ts"],
+      "@excalidraw/element/*": ["./editor/element/src/*"],
+      "@excalidraw/excalidraw": ["./editor/excalidraw/index.tsx"],
+      "@excalidraw/excalidraw/common/*": ["./editor/common/src/*"],
+      "@excalidraw/excalidraw/element/*": ["./editor/element/src/*"],
+      "@excalidraw/excalidraw/*": ["./editor/excalidraw/*"],
+      "@excalidraw/fractional-indexing": ["./editor/fractional-indexing/src/index.ts"],
+      "@excalidraw/laser-pointer": ["./editor/laser-pointer/src/index.ts"],
+      "@excalidraw/math": ["./editor/math/src/index.ts"],
+      "@excalidraw/math/*": ["./editor/math/src/*"],
+      "@excalidraw/utils/*": ["./editor/utils/src/*"]
+    }
+  },
+  "include": ["src", "ui", "public", "test", "editor", ".matter"]
+}

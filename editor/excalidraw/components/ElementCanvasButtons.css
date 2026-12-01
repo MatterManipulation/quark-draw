@@ -1,0 +1,10 @@
+.excalidraw .excalidraw-canvas-buttons {
+  position: absolute;
+  box-shadow: 0px 2px 4px 0 color-mix(in srgb, var(--matter-shadow-color) 30%, transparent);
+  z-index: var(--zIndex-canvasButtons);
+  background: var(--island-bg-color);
+  border-radius: var(--border-radius-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}

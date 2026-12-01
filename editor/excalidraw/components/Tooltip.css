@@ -1,0 +1,39 @@
+.excalidraw-tooltip {
+  font-family: var(--matter-font);
+  position: absolute;
+  z-index: var(--zIndex-popup);
+  padding: 4px 7px;
+  border: 1px solid var(--matter-border);
+  border-radius: var(--matter-radius-small);
+  box-sizing: border-box;
+  pointer-events: none;
+  word-wrap: break-word;
+  background: var(--matter-raised);
+  line-height: 1.5;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--matter-text);
+  display: none;
+}
+.excalidraw-tooltip.excalidraw-tooltip--visible {
+  display: block;
+}
+
+.excalidraw-tooltip-wrapper {
+  display: flex;
+}
+
+.excalidraw-tooltip-icon {
+  width: 0.9em;
+  height: 0.9em;
+  margin-left: 5px;
+  margin-top: 1px;
+  display: flex;
+}
+.excalidraw--mobile.excalidraw-tooltip-icon {
+  display: none;
+}
