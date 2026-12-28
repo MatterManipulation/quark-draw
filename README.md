@@ -61,4 +61,4 @@ What you draw is saved to the board's computer as you go, and the board says "No
 
 ## Built on Excalidraw
 
-Draw's editor is [Excalidraw](https://github.com/excalidraw/excalidraw)'s, copied into `editor/` and changed there to fit Matter. `EDITOR.md` says what was changed, and `THIRD-PARTY-NOTICES.md` holds its licence and those of the fonts.
+Draw's editor is [Excalidraw](https://github.com/excalidraw/excalidraw)'s, copied into `editor/` and changed there to fit Matter. `THIRD-PARTY-NOTICES.md` holds its licence and those of the fonts.
