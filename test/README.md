@@ -30,7 +30,7 @@ With the builder home's PATH and MATTER_HOME from `AGENTS.md`, a focused run is:
 VITEST_MAX_WORKERS=2 nice -n 19 matter-quark test test/editor-proofs.test.tsx test/editor-events.test.tsx test/editor-save.test.tsx
 ```
 
-`editor-save.test.tsx` mounts the quark's own held board and Controller around the real editor, on Matter's test port, with a small store that answers commits by the backend's own rule (`kept`, `src/things.ts`) and publishes its state as the backend does. Stored things there carry a fractional `index`, as the editor writes them. It pins ordinary use: one person drawing and typing while another's copies arrive. It holds no test for an interleaving of two writers; `DESIGN.md` states those as limits.
+`editor-save.test.tsx` mounts the quark's own held board and Controller around the real editor, on Matter's test port, with a small store that answers commits by the backend's own rule (`kept`, `src/things.ts`) and publishes its state as the backend does. Stored things there carry a fractional `index`, as the editor writes them. It pins ordinary use: one person drawing and typing while another's copies arrive, without testing simultaneous two-writer interleavings.
 
 These prove editor state and callbacks, not pixels, native font metrics, browser focus delivery, Matter windows or the rebuilt backend. The event tests force copies into the scene past the editor's merge to show what it would do then (a deletion under an open text comes back at the next key); the editor's merge, which the save uses (`ui/merge.ts`), never takes onto an open text.
 
