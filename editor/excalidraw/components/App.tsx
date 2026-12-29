@@ -2752,9 +2752,20 @@ class App extends React.Component<AppProps, AppState> {
 
   // Lifecycle
 
+  /** Arrow keys moved something that isn't an undo step yet. */
+  private isMovedByKeys = false;
+
+  /** What arrow keys moved, as one undo step however long a key was held. */
+  private captureMoveByKeys() {
+    if (!this.isMovedByKeys) return;
+    this.isMovedByKeys = false;
+    this.store.scheduleCapture();
+  }
+
   private onBlur = withBatchedUpdates(() => {
     this.pan.setSpaceHeld(false);
     this.modifiers.reset();
+    this.captureMoveByKeys();
     this.setState({
       isBindingEnabled: this.state.bindingPreference === "enabled",
     });
@@ -4841,6 +4852,7 @@ class App extends React.Component<AppProps, AppState> {
       });
       // a moved arrow's ends may have left its frame
       removeArrowsWithoutEndInFrame(movedElements, this.scene.getNonDeletedElementsMap());
+      this.isMovedByKeys ||= movedElements.length > 0;
 
       this.scene.triggerUpdate();
 
@@ -5083,8 +5095,7 @@ class App extends React.Component<AppProps, AppState> {
           }
         });
 
-      // The whole move is one undo step, however long the key was held.
-      this.store.scheduleCapture();
+      this.captureMoveByKeys();
       this.setState({ suggestedBinding: null });
     }
 
