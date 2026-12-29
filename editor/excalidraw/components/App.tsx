@@ -2752,9 +2752,20 @@ class App extends React.Component<AppProps, AppState> {
 
   // Lifecycle
 
+  /** Arrow keys moved something that isn't an undo step yet. */
+  private isMovedByKeys = false;
+
+  /** What arrow keys moved, as one undo step however long a key was held. */
+  private captureMoveByKeys() {
+    if (!this.isMovedByKeys) return;
+    this.isMovedByKeys = false;
+    this.store.scheduleCapture();
+  }
+
   private onBlur = withBatchedUpdates(() => {
     this.pan.setSpaceHeld(false);
     this.modifiers.reset();
+    this.captureMoveByKeys();
     this.setState({
       isBindingEnabled: this.state.bindingPreference === "enabled",
     });
@@ -4841,6 +4852,7 @@ class App extends React.Component<AppProps, AppState> {
       });
       // a moved arrow's ends may have left its frame
       removeArrowsWithoutEndInFrame(movedElements, this.scene.getNonDeletedElementsMap());
+      this.isMovedByKeys ||= movedElements.length > 0;
 
       this.scene.triggerUpdate();
 
@@ -5083,6 +5095,7 @@ class App extends React.Component<AppProps, AppState> {
           }
         });
 
+      this.captureMoveByKeys();
       this.setState({ suggestedBinding: null });
     }
 
@@ -10242,12 +10255,13 @@ class App extends React.Component<AppProps, AppState> {
   private updateDOMRect = (cb?: () => void) => {
     if (this.excalidrawContainerRef?.current) {
       const excalidrawContainer = this.excalidrawContainerRef.current;
-      const {
-        width,
-        height,
-        left: offsetLeft,
-        top: offsetTop,
-      } = excalidrawContainer.getBoundingClientRect();
+      const box = excalidrawContainer.getBoundingClientRect();
+      const { left: offsetLeft, top: offsetTop } = box;
+      // A board to look at may be shown scaled by its host: drawn at the size
+      // it is laid out at, not the one it is shown at.
+      const { width, height } = this.isInteractionEnabled()
+        ? box
+        : { width: excalidrawContainer.offsetWidth, height: excalidrawContainer.offsetHeight };
       const {
         width: currentWidth,
         height: currentHeight,

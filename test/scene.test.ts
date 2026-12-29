@@ -1,12 +1,16 @@
 // A board's things through `commit`, the one door, and the scene its readers
 // follow: which copy of a thing is kept, what a commit answers, and what it
 // refuses whole.
+
+import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
 import { startQuark } from "@matter/testing";
+import Database from "better-sqlite3";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import draw from "../src/index.js";
 import { BoardScene, Boards, THING_MAX } from "../src/service.js";
+import { STORE_FILE } from "../src/store.js";
 
 /** One of the editor's things as its JSON text, with whatever else it holds. */
 const thing = (
@@ -192,6 +196,32 @@ it.effect("a commit held across a purge loses to the deletion it would have lost
     // A newer copy, as an undo of the deletion, is the newest on the thing.
     expect(yield* quark.call(BoardScene.commit, { board, things: [thing("a", 100, 1)] })).toEqual({
       lost: [],
+    });
+  }),
+);
+
+it.effect("a text past THING_MAX is refused as it comes in; one already on disk opens", () =>
+  Effect.gen(function* () {
+    const { quark, board } = yield* withBoard;
+    const large = thing("large", 1, 1, { pad: "x".repeat(THING_MAX) });
+    const small = thing("small", 1, 1);
+    expect(
+      (yield* Effect.exit(quark.call(BoardScene.commit, { board, things: [large] })))._tag,
+    ).toBe("Failure");
+    yield* Effect.sync(() => {
+      const db = new Database(join(quark.dataDir, STORE_FILE));
+      db.prepare("INSERT INTO things VALUES (?, 'large', 1, 1, 0, ?, ?)").run(
+        board,
+        Buffer.byteLength(large),
+        large,
+      );
+      db.close();
+    });
+    const scene = yield* quark.follow(BoardScene.scene, { board });
+    yield* quark.call(BoardScene.commit, { board, things: [small] });
+    expect((yield* scene.until(({ things }) => "small" in things)).things).toEqual({
+      large,
+      small,
     });
   }),
 );
