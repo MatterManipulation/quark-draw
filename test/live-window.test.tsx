@@ -39,7 +39,7 @@ interface AppState {
   newElement: null;
   multiElement: null;
   cursorButton: "up";
-  activeEmbeddable: null;
+  activeEmbeddable: { element: Thing | undefined; state: "hover" | "active" } | null;
 }
 type Increment = { type: "durable"; change: { elements: Record<string, Thing> } };
 interface EditorProps {
@@ -64,6 +64,8 @@ interface Stand {
   readonly fits: unknown[];
   readonly node: () => HTMLElement | null;
   readonly props: () => EditorProps;
+  /** Times the host drew this editor again. */
+  draws: number;
   zoomTo(value: number): void;
 }
 
@@ -111,10 +113,12 @@ function StandInEditor(props: EditorProps) {
       still: props.viewModeEnabled,
       viewports: [],
       fits: [],
+      draws: 0,
       fitLiveItem: (id: string, tall: number) => stand.fits.push([id, tall]),
       node: () => root.current,
       props: () => latest,
       set latestProps(next: EditorProps) {
+        if (next !== latest) stand.draws++;
         latest = next;
       },
       isDestroyed: false,
@@ -179,16 +183,22 @@ function StandInEditor(props: EditorProps) {
   );
 }
 
+/** Times an owner's view was drawn, over all tests. */
+let ownerDraws = 0;
+
 /** Matter's page, drawing a gluon as a line naming it, finding `found`. */
 const gluons = (found: () => GluonRef[]) =>
   testGluons({
     // As Matter's slot draws it: its owner's view, or Matter's own line while
     // it waits for the owner.
-    Box: ({ gluon }) => (
-      <div className="quark-slot-view" role={gluon.id === "waits" ? "status" : undefined}>
-        <output>{`${gluon.kind}:${gluon.id}`}</output>
-      </div>
-    ),
+    Box: ({ gluon }) => {
+      ownerDraws++;
+      return (
+        <div className="quark-slot-view" role={gluon.id === "waits" ? "status" : undefined}>
+          <output>{`${gluon.kind}:${gluon.id}`}</output>
+        </div>
+      );
+    },
     describe: (gluon) => ({ state: "live", title: gluon.title, needsYou: false }),
     find: found,
   });
@@ -376,6 +386,49 @@ test("a tile is a picture of its item at the tile's width, with a head that stay
   await act(async () => stand.zoomTo(0.25));
   expect(picture()?.transform).toContain("scale(0.5)");
   expect(head()).toBe("22px");
+});
+
+test("zooming and pointing at tiles draws nothing in them again, and a board's picture stays sharp", async () => {
+  const run = testWindowPort();
+  const sketch = { ...plans, id: "sketch", title: "Kitchen sketch" };
+  run.set(Boards.state, { boards: [plans, sketch] });
+  const draw = { id: "draw", installation: "draw-1", title: "Draw" };
+  const board = tile("b", ref("sketch", draw, "held-board"));
+  const small = { ...board, id: "s", width: 336, height: 210 };
+  run.set(BoardScene.scene, scene(tile("t", ref("a")), board, small), { board: "plans" });
+  run.set(BoardScene.scene, scene(shape("note")), { board: "sketch" });
+  const { node, stand } = await hold(run, "plans", "pane");
+  const picture = () =>
+    node.querySelector<HTMLElement>('[aria-label="Tile b"] .draw-live-preview')?.style;
+  const laidOut = () => [picture()?.width, picture()?.height];
+  const held = editors.open.find((each) =>
+    node.querySelector('[aria-label="Tile b"]')?.contains(each.node()),
+  );
+  const before = [ownerDraws, held?.draws];
+
+  // Under the head's 26, the rest of a tile of 480 by 300.
+  expect(laidOut()).toEqual(["480px", "274px"]);
+  // Opened smaller, it is drawn no larger than it is shown.
+  expect(
+    node.querySelector<HTMLElement>('[aria-label="Tile s"] .draw-live-preview')?.style.width,
+  ).toBe("336px");
+  for (const zoom of [0.95, 0.8, 0.55]) await act(async () => stand.zoomTo(zoom));
+  stand.appState = {
+    ...stand.appState,
+    activeEmbeddable: { element: stand.elements[0], state: "hover" },
+  };
+  await act(async () => stand.zoomTo(0.9));
+  expect(laidOut()).toEqual(["480px", "274px"]);
+  expect(picture()?.transform).toContain("scale(0.9)");
+  expect([ownerDraws, held?.draws]).toEqual(before);
+
+  // Laid out at the next doubling, so it stays sharp.
+  await act(async () => stand.zoomTo(1.5));
+  expect(laidOut()).toEqual(["960px", "548px"]);
+  expect(picture()?.transform).toContain("scale(0.75)");
+  await act(async () => stand.zoomTo(0.4));
+  // Its head stops shrinking at 22 pixels.
+  expect(laidOut()).toEqual(["240px", "128px"]);
 });
 
 test("a tile takes its picture's height once its owner has drawn it, not while Matter waits", async () => {

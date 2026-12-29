@@ -151,29 +151,22 @@ function Editor({ board, scene, still, open }: Parts & { scene: Scene }) {
 
   // A board to look at stays whole in its picture, as the picture is sized
   // and as the board changes.
-  const frame = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!api || !still || !frame.current) return;
+    if (!api || !still) return;
     // Fitted again only when the picture's size or the board's things
     // changed: fitting moves the view, which the editor also says as a change.
     let last = "";
     const fit = () => {
-      if (api.isDestroyed || !frame.current) return;
+      if (api.isDestroyed) return;
       const shown = api.getSceneElementsIncludingDeleted().filter((each) => !each.isDeleted);
-      const { width, height } = frame.current.getBoundingClientRect();
+      const { width, height } = api.getAppState();
       const now = `${width}x${height}:${shown.length}:${shown.reduce((sum, each) => sum + each.version, 0)}`;
       if (now === last || shown.length === 0) return;
       last = now;
       api.setViewport({ ...fitted(shown, true), animation: false });
     };
     fit();
-    const resized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
-    resized?.observe(frame.current);
-    const off = api.onChange(fit);
-    return () => {
-      resized?.disconnect();
-      off();
-    };
+    return api.onChange(fit);
   }, [api, still]);
 
   // An agent's ask to show things (`show`): the board goes to them, to all
@@ -216,7 +209,6 @@ function Editor({ board, scene, still, open }: Parts & { scene: Scene }) {
   const saving = !problem && lane.waiting.size > 0;
   return (
     <div
-      ref={frame}
       className="draw-editor"
       data-still={still || undefined}
       onPointerDownCapture={touched}
