@@ -1950,10 +1950,7 @@ export class ElementsDelta implements DeltaContainer<SceneElementsMap> {
         updateBoundElements(
           element as NonDeletedExcalidrawElement, // NOTE: Assumed correct, no runtime check for isDeleted due to performance reasons
           scene,
-          {
-            changedElements: changed,
-            renderEnvironment,
-          },
+          { renderEnvironment },
         );
       }
     }

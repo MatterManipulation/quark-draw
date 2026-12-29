@@ -296,11 +296,10 @@ const boxOf = (element: ExcalidrawElement): Box => ({
 const overlaps = (a: Box, b: Box, gap: number) =>
   a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
-/** The things a placed one must stay clear of: the board's own, not labels or
+/** What of `elements` a placed thing must stay clear of: not labels or
  * arrows, which go around them, nor frames, which hold things. */
-const obstacles = (scene: Scene, apart: ReadonlySet<string>, looked: Looked) =>
-  scene
-    .getNonDeletedElements()
+const obstacles = (elements: readonly Element[], apart: ReadonlySet<string>, looked: Looked) =>
+  elements
     .filter(
       (element) =>
         !apart.has(element.id) &&
@@ -365,7 +364,7 @@ const fillOf = (color: string) => paletteColor(color, DEFAULT_ELEMENT_BACKGROUND
 const inkOf = (color: string) => paletteColor(color, DEFAULT_ELEMENT_STROKE_COLOR_INDEX);
 
 /** A label on `container`, as the editor binds one: centred unless aligned
- * otherwise, in its ink. */
+ * otherwise, in its ink. The caller puts it into the scene. */
 const label = (
   container: Element,
   text: string,
@@ -388,7 +387,6 @@ const label = (
     labelPosition: arrow ? DEFAULT_BOUND_TEXT_LABEL_POSITION : null,
     renderEnvironment: env,
   });
-  scene.insertElement(made);
   bindLabel(container, made, scene);
   // An arrow's label is measured along it, once it is placed.
   if (!arrow) redrawTextBoundingBox(made, container, scene, env);
@@ -407,8 +405,13 @@ const bindLabel = (container: Element, text: Element, scene: Scene) => {
   });
 };
 
+/** A new thing, then its label if it has one. The caller puts them into the
+ * scene: each insertion goes over the whole board, so a call's things go in
+ * together. */
+type Made<T extends Element = Element> = [thing: T, ...label: Element[]];
+
 /** A new thing at the origin, with its label, as the editor makes one. */
-const make = (spec: NewShape, scene: Scene, env: RenderEnvironment): Element => {
+const make = (spec: NewShape, scene: Scene, env: RenderEnvironment): Made => {
   const type = TYPES[spec.kind];
   const size = spec.size ?? (spec.kind === "text" ? undefined : SIZES[spec.kind]);
   if (spec.kind === "text") {
@@ -421,14 +424,13 @@ const make = (spec: NewShape, scene: Scene, env: RenderEnvironment): Element => 
       ...(spec.color ? { strokeColor: inkOf(spec.color) } : {}),
       renderEnvironment: env,
     });
-    scene.insertElement(text);
     // A width given wraps it, as a person's text resized narrower: the
     // editor's constructor takes its width from its words.
     if (spec.size) {
       scene.mutateElement(text, { width: spec.size.w, autoResize: false });
       redrawTextBoundingBox(text, null, scene, env);
     }
-    return text;
+    return [text];
   }
   if (spec.kind === "frame") {
     const frame = newFrameElement({
@@ -438,8 +440,7 @@ const make = (spec: NewShape, scene: Scene, env: RenderEnvironment): Element => 
       height: size?.h ?? 0,
       ...(spec.text ? { name: spec.text } : {}),
     });
-    scene.insertElement(frame);
-    return frame;
+    return [frame];
   }
   const colors = spec.color ? { backgroundColor: fillOf(spec.color) } : {};
   const thing =
@@ -465,30 +466,31 @@ const make = (spec: NewShape, scene: Scene, env: RenderEnvironment): Element => 
           roundness: roundnessOf(type),
           ...colors,
         });
-  scene.insertElement(thing);
-  if (spec.text) label(thing, spec.text, scene, env, spec);
-  return thing;
+  return spec.text ? [thing, label(thing, spec.text, scene, env, spec)] : [thing];
 };
 
 /** `spec`'s tile by the window's rule (`ui/live-items.ts`): the one the board
  * shows already (`there`: it stays where it is), or a new one at the origin
  * made as the window makes it (`tileFor`), in the tile the item had when it
  * was on the board before, so no undo brings back a second; none past the
- * board's cap. */
+ * board's cap. `fresh` is what this call made, not in the scene yet. */
 const tileOf = (
   spec: Tile,
   scene: Scene,
+  fresh: readonly Element[],
   board: Board,
 ): Result.Result<{ tile: Element; there: boolean }, LiveItemsFull> => {
-  const things = [...scene.getElementsIncludingDeleted(), ...board.deleted];
+  const things = [...scene.getElementsIncludingDeleted(), ...fresh, ...board.deleted];
   const room = LiveItems.roomFor(things, spec.item);
   if (room.kind === "full") return Result.fail(new LiveItemsFull());
   if (room.kind === "there")
-    return Result.succeed({ tile: scene.getElement(room.id) as Element, there: true });
+    return Result.succeed({
+      tile: things.find(({ id }) => id === room.id) as Element,
+      there: true,
+    });
   const size = spec.size ? { width: spec.size.w, height: spec.size.h } : LiveItems.TILE;
   const before = board.deleted.find(({ id }) => id === room.back);
   const tile = tileFor(spec.item, { x: 0, y: 0, ...size }, before) as Element;
-  scene.insertElement(tile);
   return Result.succeed({ tile, there: false });
 };
 
@@ -519,23 +521,35 @@ const shift = (scene: Scene, thing: Element, dx: number, dy: number) => {
 /** Each thing in the frame that wholly holds it, out of one it no longer
  * touches, as the editor keeps a frame's things while a person drags. */
 const reframe = (scene: Scene, things: readonly Element[], looked: Looked) => {
+  // Joining a frame reorders the whole board, so what joins goes in together.
+  const joining = new Map<ExcalidrawFrameLikeElement, Element[]>();
+  const join = () => {
+    if (joining.size === 0) return;
+    let elements = scene.getElementsIncludingDeleted();
+    for (const [frame, held] of joining) elements = addElementsToFrame(elements, held, frame);
+    scene.replaceAllElements(elements);
+    joining.clear();
+  };
   for (const thing of things) {
     if (isFrameLikeElement(thing) || isBoundToContainer(thing) || thing.isDeleted) continue;
     looked.add(thing.id);
     const map = scene.getNonDeletedElementsMap();
-    const frames = scene
-      .getNonDeletedElements()
-      .filter(isFrameLikeElement) as NonDeleted<ExcalidrawFrameLikeElement>[];
+    const frames = scene.getNonDeletedFramesLikes();
     for (const frame of frames) looked.add(frame.id);
     const current = frames.find((frame) => frame.id === thing.frameId);
     if (current && elementOverlapsWithFrame(thing, current, map)) continue;
-    if (thing.frameId) removeElementsFromFrame([thing], map);
+    if (thing.frameId) {
+      // What joins goes above the frame's highest thing, which may be this one.
+      join();
+      removeElementsFromFrame([thing], map);
+    }
     const holding = frames.findLast((frame) => elementsAreInFrameBounds([thing], frame, map));
-    if (holding)
-      scene.replaceAllElements(
-        addElementsToFrame(scene.getElementsIncludingDeleted(), [thing], holding),
-      );
+    if (!holding) continue;
+    const held = joining.get(holding);
+    if (held) held.push(thing);
+    else joining.set(holding, [thing]);
   }
+  join();
 };
 
 /** The arrows bound to the moved or resized things follow them. */
@@ -557,15 +571,15 @@ const lookup = (made: ReadonlyMap<string, Element>, scene: Scene, ref: string) =
   return thing ? Result.succeed(thing as Element) : Result.fail(new ThingGone({ thing: ref }));
 };
 
-/** An arrow from one thing to another, bound at both ends as a person draws
- * one between them, and its label. */
+/** An arrow from one thing to another, with its label, to be bound to them
+ * once it is in the scene (`joinEnds`). */
 const arrowBetween = (
   scene: Scene,
   from: Element,
   to: Element,
   { text, fontSize }: Pick<NewArrow, "text" | "fontSize">,
   env: RenderEnvironment,
-) => {
+): Made<NonDeleted<ExcalidrawArrowElement>> => {
   const start = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
   const end = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
   const arrow = newArrowElement({
@@ -578,8 +592,17 @@ const arrowBetween = (
     endArrowhead: "arrow",
     roundness: roundnessOf("arrow"),
   }) as NonDeleted<ExcalidrawArrowElement>;
-  scene.insertElement(arrow);
-  if (text) label(arrow, text, scene, env, { fontSize });
+  return text ? [arrow, label(arrow, text, scene, env, { fontSize })] : [arrow];
+};
+
+/** `arrow` bound at both ends, as a person draws one between two things. */
+const joinEnds = (
+  scene: Scene,
+  arrow: NonDeleted<ExcalidrawArrowElement>,
+  from: Element,
+  to: Element,
+  env: RenderEnvironment,
+) => {
   for (const [end, thing] of [
     ["start", from],
     ["end", to],
@@ -595,7 +618,6 @@ const arrowBetween = (
       );
   // Places its ends on what it joins, and measures its label along it.
   updateBoundArrow(arrow, scene, scene.getNonDeletedElementsMap(), env, false);
-  return arrow;
 };
 
 /** `add`: the agent's raw elements where they say, the things placed, then
@@ -648,15 +670,20 @@ export const adding = (
   for (const { drawing } of drawings)
     for (const name of [drawing.container, drawing.start, drawing.end])
       if (name !== undefined && !known(name)) return Result.fail(new ThingGone({ thing: name }));
+  // What this call makes, in order, put into the scene in one go.
+  const fresh: Element[] = [];
   for (const spec of specs) {
     if (!("item" in spec)) {
-      made.set(spec.ref, make(spec, scene, env));
+      const each = make(spec, scene, env);
+      fresh.push(...each);
+      made.set(spec.ref, each[0]);
       continue;
     }
-    const held = tileOf(spec, scene, board);
+    const held = tileOf(spec, scene, fresh, board);
     if (Result.isFailure(held)) return Result.fail(held.failure);
     made.set(spec.ref, held.success.tile);
     if (held.success.there) placed.add(spec.ref);
+    else fresh.push(held.success.tile);
   }
   // Raw elements go where they say, so the things placed keep clear of them.
   // A group's name stands for a new group of this call's.
@@ -668,9 +695,9 @@ export const adding = (
       groups.set(name, id);
       return id;
     });
-    scene.insertElement({ ...drawing.element, groupIds } as Element);
-    const element = scene.getElement(drawing.element.id) as Element;
+    const element = { ...drawing.element, groupIds } as Element;
     drawn.push(element);
+    fresh.push(element);
     // A text of its own is measured where it was put; a label waits for its thing.
     if (isTextElement(element) && drawing.container === undefined)
       redrawTextBoundingBox(element, null, scene, env);
@@ -679,10 +706,23 @@ export const adding = (
       placed.add(drawing.ref);
     }
   }
+  scene.insertElementsAtIndex(fresh, null);
   // Placed in the order given, each after the thing it is `near`; things
   // that name each other in a circle go to free space. A tile already there
   // stays where it is.
   const pending = specs.filter(({ ref }) => !placed.has(ref));
+  // What isn't placed yet waits at the origin, in nobody's way, as do
+  // labels not yet in their things.
+  const waiting = new Set([
+    ...pending.map(({ ref }) => made.get(ref)?.id ?? ""),
+    ...drawings.flatMap(({ drawing }) =>
+      drawing.container === undefined ? [] : [drawing.element.id],
+    ),
+  ]);
+  // What was on the board stays put meanwhile; read only if a place needs it.
+  const still = pending.every(({ at }) => at)
+    ? []
+    : obstacles(scene.getNonDeletedElements(), new Set(fresh.map(({ id }) => id)), looked);
   while (pending.length) {
     const ready = pending.findIndex(
       ({ near }) => !near || !made.has(near.of) || placed.has(near.of),
@@ -691,23 +731,17 @@ export const adding = (
     const thing = made.get(spec.ref) as Element;
     const near = ready < 0 ? undefined : spec.near;
     const of = near && (made.get(near.of) ?? scene.getNonDeletedElementsMap().get(near.of));
-    // What isn't placed yet waits at the origin, in nobody's way, as do
-    // labels not yet in their things.
-    const apart = new Set([
-      ...specs.filter(({ ref }) => !placed.has(ref)).map(({ ref }) => made.get(ref)?.id ?? ""),
-      ...drawings.flatMap(({ drawing }) =>
-        drawing.container === undefined ? [] : [drawing.element.id],
-      ),
-    ]);
+    const clear = () => [...still, ...obstacles(fresh, waiting, looked)];
     const size = { w: thing.width, h: thing.height };
     if (!spec.at && of) looked.add(of.id);
     const at = spec.at
       ? cornerOf(scene, thing, spec.at)
       : near && of
-        ? beside(boxOf(of), near.side, size, obstacles(scene, apart, looked))
-        : freeSpot(obstacles(scene, apart, looked));
+        ? beside(boxOf(of), near.side, size, clear())
+        : freeSpot(clear());
     shift(scene, thing, at.x - thing.x, at.y - thing.y);
     placed.add(spec.ref);
+    waiting.delete(thing.id);
   }
   // What the raw elements are bound to, once everything is in place: labels
   // into shapes, then arrows joined, then arrows' labels.
@@ -760,7 +794,7 @@ export const adding = (
   }
   // Both ends of every arrow are read, whether or not they hold it: where
   // an end lies places the arrow.
-  const arrows: Element[] = [];
+  const joined: { line: ReturnType<typeof arrowBetween>; from: Element; to: Element }[] = [];
   for (const arrow of input.arrows ?? []) {
     const from = lookup(made, scene, arrow.from);
     if (Result.isFailure(from)) return Result.fail(from.failure);
@@ -768,8 +802,18 @@ export const adding = (
     if (Result.isFailure(to)) return Result.fail(to.failure);
     looked.add(from.success.id);
     looked.add(to.success.id);
-    arrows.push(arrowBetween(scene, from.success, to.success, arrow, env));
+    joined.push({
+      line: arrowBetween(scene, from.success, to.success, arrow, env),
+      from: from.success,
+      to: to.success,
+    });
   }
+  scene.insertElementsAtIndex(
+    joined.flatMap(({ line }) => line),
+    null,
+  );
+  for (const { line, from, to } of joined) joinEnds(scene, line[0], from, to, env);
+  const arrows = joined.map(({ line }) => line[0]);
   // Once everything is in place, whatever the order it was given in, each
   // frame holds what lies wholly in it, as one a person draws around things
   // and a thing a person draws inside one.
@@ -1002,7 +1046,7 @@ const write = (
     } else if (old) {
       scene.mutateElement(old, { text, originalText: text });
       redrawTextBoundingBox(old, thing, scene, env);
-    } else label(thing, text, scene, env);
+    } else scene.insertElement(label(thing, text, scene, env));
     if (isArrowElement(thing))
       updateBoundArrow(
         thing as NonDeleted<ExcalidrawArrowElement>,
@@ -1087,7 +1131,7 @@ export const moving = (
           boxOf((of as Result.Success<Element, never>).success),
           (input.near as { side: Side }).side,
           { w: thing.width, h: thing.height },
-          obstacles(scene, held, looked),
+          obstacles(scene.getNonDeletedElements(), held, looked),
         );
     for (const each of shift(scene, thing, at.x - thing.x, at.y - thing.y)) moved.add(each);
     if (isArrowElement(thing))

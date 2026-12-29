@@ -267,6 +267,10 @@ const TYPED_IN = 'textarea, [contenteditable]:not([contenteditable="false"])';
  * which the kit doesn't name: without it a tile keeps the shape it has. */
 const DRAWN = '.quark-slot-view:not([role="status"])';
 
+/** The widest a held board's canvas gets, in the screen's own pixels: a tile
+ * larger than that enlarges its picture. */
+const WIDEST = 3840;
+
 /** One live item's tile. At rest it is a picture of the item: its head, with
  * the item's name as Matter stamped it and whose it is, over its owner's
  * preview, laid out `LIVE_WIDE` wide and shown at `scale`; and the tile is
@@ -322,6 +326,18 @@ const LiveTile = memo(
       if (drawn !== undefined && Math.abs(LIVE_HEAD + drawn - tall) >= 0.5)
         fit(id, LIVE_HEAD + drawn);
     }, [drawn, tall, id, fit]);
+    // A board is drawn in pixels: the scale it is laid out at is kept until
+    // its tile is a quarter larger or under half of it, so a zoom seldom
+    // draws it again and leaves it sharp.
+    const sharp = Math.min(scale, WIDEST / (LIVE_WIDE * window.devicePixelRatio));
+    const [laid, setLaid] = useState(sharp);
+    if (sharp > laid * 1.25 || sharp < laid / 2) setLaid(sharp);
+    // Kept as the tile is zoomed and pointed at, which draws it again: only
+    // the picture's scale changes then, not what is in it.
+    const view = useMemo(
+      () => (board ? <Picture board={gluon.id} still /> : <GluonBox gluon={gluon} />),
+      [board, gluon, Picture],
+    );
     // In use, what is typed goes to the item, never to the board: to where
     // it takes text when it has such a place (a terminal, a message box),
     // else to the tile, from where Tab reaches its controls (not to its first
@@ -408,10 +424,13 @@ const LiveTile = memo(
           </div>
         </div>
       );
+    const roomAt = (at: number) => Math.max(1, tall * at - LIVE_HEAD * liveHeadScale(at));
+    const wide = board ? LIVE_WIDE * laid : LIVE_WIDE;
+    const high = board ? roomAt(laid) : drawn;
     // The preview whole in the room under the head: at the picture's scale,
     // or the little less that fits when the head is enlarged.
-    const room = tall * scale - LIVE_HEAD * big;
-    const shown = drawn ? Math.min(scale, room / drawn) : scale;
+    const full = (LIVE_WIDE * scale) / wide;
+    const shown = high ? Math.min(full, roomAt(scale) / high) : full;
     return (
       <div ref={tile} className="draw-live" data-hover={hovered || undefined}>
         {head}
@@ -419,25 +438,20 @@ const LiveTile = memo(
             view that focuses itself as it is drawn (a terminal) would take
             the board's keys. */}
         <div ref={body} className="draw-live-body" tabIndex={-1} inert>
-          {board ? (
-            <Picture board={gluon.id} still />
-          ) : (
-            <div
-              ref={preview}
-              className="draw-live-preview"
-              style={{
-                width: LIVE_WIDE,
-                transform: `translateX(${(LIVE_WIDE * (scale - shown)) / 2}px) scale(${shown})`,
-              }}
-            >
-              {/* Matter frames a preview on the window's ground: that
-                  frame's line lies just outside, so the tile's edge is the
-                  only one. */}
-              <div className="draw-live-unframed">
-                <GluonBox gluon={gluon} />
-              </div>
-            </div>
-          )}
+          <div
+            ref={board ? undefined : preview}
+            className="draw-live-preview"
+            style={{
+              width: wide,
+              height: board ? high : undefined,
+              transform: `translateX(${(wide * (full - shown)) / 2}px) scale(${shown})`,
+            }}
+          >
+            {/* Matter frames a preview on the window's ground: that
+                frame's line lies just outside, so the tile's edge is the
+                only one. */}
+            {board ? view : <div className="draw-live-unframed">{view}</div>}
+          </div>
         </div>
       </div>
     );

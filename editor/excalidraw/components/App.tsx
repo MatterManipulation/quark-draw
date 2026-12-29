@@ -10255,12 +10255,13 @@ class App extends React.Component<AppProps, AppState> {
   private updateDOMRect = (cb?: () => void) => {
     if (this.excalidrawContainerRef?.current) {
       const excalidrawContainer = this.excalidrawContainerRef.current;
-      const {
-        width,
-        height,
-        left: offsetLeft,
-        top: offsetTop,
-      } = excalidrawContainer.getBoundingClientRect();
+      const box = excalidrawContainer.getBoundingClientRect();
+      const { left: offsetLeft, top: offsetTop } = box;
+      // A board to look at may be shown scaled by its host: drawn at the size
+      // it is laid out at, not the one it is shown at.
+      const { width, height } = this.isInteractionEnabled()
+        ? box
+        : { width: excalidrawContainer.offsetWidth, height: excalidrawContainer.offsetHeight };
       const {
         width: currentWidth,
         height: currentHeight,
