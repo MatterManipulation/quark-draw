@@ -131,7 +131,8 @@ export const ThingText = Schema.String.check(Schema.isMaxCodePoints(THING_MAX));
  * (the editor needs them to keep a deleted thing deleted), and what the
  * person has selected in the place they last touched. */
 export const Scene = Schema.Struct({
-  things: Schema.Record(Schema.String, ThingText),
+  // Measured on their way in, not here: Matter checks a state whole at every change.
+  things: Schema.Record(Schema.String, Schema.String),
   selected: Schema.Array(Schema.String),
   /** What an agent last asked to be brought into view (all of the board
    * when none are named), and how many times one asked: a place goes there
