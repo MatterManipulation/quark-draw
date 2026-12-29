@@ -176,10 +176,22 @@ export const boardOrder = (a: Element, b: Element) => {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 };
 
-/** Each stored thing's revision, by id; a text that isn't one is left out. */
-export function revisions(things: Readonly<Record<string, string>>): Map<string, Revision> {
+/** The things of a state, and their revisions. */
+export interface Stored {
+  readonly things: Readonly<Record<string, string>>;
+  readonly revisions: ReadonlyMap<string, Revision>;
+}
+
+/** Each stored thing's revision, by id; a text that isn't one is left out.
+ * Only what differs from `last`, the state read before, is parsed. */
+export function revisions(things: Stored["things"], last?: Stored): Map<string, Revision> {
   const read = new Map<string, Revision>();
   for (const [id, text] of Object.entries(things)) {
+    const known = last?.things[id] === text ? last.revisions.get(id) : undefined;
+    if (known) {
+      read.set(id, known);
+      continue;
+    }
     const element = readThing(text);
     if (element?.id === id) read.set(id, revisionOf(element));
   }

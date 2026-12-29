@@ -10,13 +10,13 @@ import {
   useRead,
 } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice } from "@matter/ui";
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { BoardScene, Boards, type Scene } from "../src/service.js";
 import { useLiveItems } from "./LiveItems.js";
 import { useMedia } from "./media.js";
 import { takeStored, underway } from "./merge.js";
 import { outbox, selections } from "./outbox.js";
-import { opening, revisions, selection } from "./scene.js";
+import { opening, revisions, type Stored, selection } from "./scene.js";
 
 /** One board in the editor, live: its content from `BoardScene.scene`,
  * what the person finished to the board's outbox, their selection to
@@ -49,6 +49,9 @@ export function BoardMenu() {
     </MainMenu>
   );
 }
+
+/** The same element at every render: the editor redraws when its children differ. */
+const BOARD_MENU = <BoardMenu />;
 
 interface Parts {
   board: string;
@@ -118,12 +121,17 @@ function Editor({ board, scene, still, open }: Parts & { scene: Scene }) {
   const selected = `${on} ${board}`;
   const theme = useMatterVariables()["color-scheme"]?.includes("light") ? "light" : "dark";
   const live = useLiveItems({ api, board, still, Picture: BoardEditor, open });
-  const stored = useMemo(() => revisions(scene.things), [scene.things]);
+  const [stored, setStored] = useState<Stored>(() => ({
+    things: scene.things,
+    revisions: revisions(scene.things),
+  }));
+  if (stored.things !== scene.things)
+    setStored({ things: scene.things, revisions: revisions(scene.things, stored) });
 
   // The place shows the board while it is drawn, and tells the outbox what
   // the store holds, before anything is put.
   useEffect(() => outbox.show(on, board), [on, board]);
-  useEffect(() => outbox.saw(on, board, stored), [on, board, stored]);
+  useEffect(() => outbox.saw(on, board, stored.revisions), [on, board, stored]);
   // Its computer's boards end the lanes of boards gone.
   // the lanes of boards gone.
   useEffect(() => outbox.listed(on, ids ? ids.split(" ") : []), [on, ids]);
@@ -134,7 +142,7 @@ function Editor({ board, scene, still, open }: Parts & { scene: Scene }) {
   // put while a gesture is under way.
   const sync = useEffectEvent((editor: ExcalidrawImperativeAPI) => {
     if (editor.isDestroyed) return;
-    takeStored(editor, scene.things, stored);
+    takeStored(editor, stored.things, stored.revisions);
     const state = editor.getAppState();
     if (still || underway(state)) return;
     const typing = state.editingTextElement?.id;
@@ -237,7 +245,7 @@ function Editor({ board, scene, still, open }: Parts & { scene: Scene }) {
         {...live.editor}
       >
         {/* A board to look at has no controls, its menu among them. */}
-        {!still && <BoardMenu />}
+        {!still && BOARD_MENU}
       </Excalidraw>
       {!still && (
         <div className="draw-said" aria-live="polite">
