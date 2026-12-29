@@ -1,6 +1,6 @@
 // What crosses between a board's places and its store, without the editor
 // (`ui/scene.ts`): newest wins, by the backend's rule.
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { COMMIT_MOST, SELECTED_MOST, THING_MAX } from "../src/service.js";
 import {
   answered,
@@ -154,6 +154,36 @@ describe("what a state brings", () => {
     const things = { bad: "{", other: text(thing("not-other", 1)), fine: text(thing("fine", 2)) };
     expect([...revisions(things).keys()]).toEqual(["fine"]);
     expect(readThing('{"id":"x","version":3}')).toBeUndefined();
+  });
+});
+
+describe("revisions after a state already read", () => {
+  test("are those of a fresh read: changed, added, gone, unreadable and readable again", () => {
+    const states: Record<string, string>[] = [
+      {},
+      { a: text(thing("a", 1)), b: text(thing("b", 1)), bad: "{" },
+      { a: text(thing("a", 2)), b: text(thing("b", 1)), bad: "{" },
+      { a: text(thing("a", 2)), c: text(thing("c", 1)), bad: text(thing("bad", 1)) },
+      { a: "{", c: text(thing("not-c", 1)) },
+      { a: text(thing("a", 1)), b: text(thing("b", 1)) },
+    ];
+    let last = { things: {}, revisions: revisions({}) };
+    for (const things of states) {
+      last = { things, revisions: revisions(things, last) };
+      expect(last.revisions).toEqual(revisions(things));
+    }
+  });
+
+  test("parse only what changed", () => {
+    const things = Object.fromEntries(
+      Array.from({ length: 50 }, (_, i) => [`t${i}`, text(thing(`t${i}`, 1))]),
+    );
+    const last = { things, revisions: revisions(things) };
+    const parse = vi.spyOn(JSON, "parse");
+    revisions({ ...things, t7: text(thing("t7", 2)) }, last);
+    const parsed = parse.mock.calls.length;
+    parse.mockRestore();
+    expect(parsed).toBe(1);
   });
 });
 

@@ -10,10 +10,11 @@ import "./editor/setup";
 import { getTransformHandles, newFrameElement } from "@excalidraw/element";
 import type { ExcalidrawElement, FractionalIndex } from "@excalidraw/element/types";
 import { restoreElements } from "@excalidraw/excalidraw";
+import App from "@excalidraw/excalidraw/components/App";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { testClient, testWindowPort } from "@matter/testing";
 import { render, waitFor } from "@testing-library/react";
-import { createElement, Suspense } from "react";
+import { createElement, Suspense, useCallback } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { BoardScene, Boards, Page } from "../src/service.js";
 import { kept, readThing } from "../src/things.js";
@@ -27,14 +28,19 @@ import { act, fireEvent, openText, pointer, screen, typeText } from "./editor/ha
 const editors = vi.hoisted(() => [] as ExcalidrawImperativeAPI[]);
 vi.mock("@excalidraw/excalidraw", async (importOriginal) => {
   const real = await importOriginal<typeof import("@excalidraw/excalidraw")>();
-  const Excalidraw = (props: Parameters<typeof real.Excalidraw>[0]) =>
-    createElement(real.Excalidraw, {
-      ...props,
-      onInitialize: (api: ExcalidrawImperativeAPI) => {
+  const Excalidraw = (props: Parameters<typeof real.Excalidraw>[0]) => {
+    // The same function while the board gives the same one, so the editor
+    // redraws here only when it would in the window.
+    const { onInitialize } = props;
+    const initialized = useCallback(
+      (api: ExcalidrawImperativeAPI) => {
         editors.push(api);
-        props.onInitialize?.(api);
+        onInitialize?.(api);
       },
-    });
+      [onInitialize],
+    );
+    return createElement(real.Excalidraw, { ...props, onInitialize: initialized });
+  };
   return { ...real, Excalidraw };
 });
 
@@ -189,6 +195,27 @@ test("an arrow-key nudge is saved", async () => {
   });
   await settle();
   expect(stored("box")).toMatchObject({ x: 301 });
+});
+
+test("a state of the store that changes nothing shown doesn't redraw the editor", async () => {
+  const { elsewhere } = await open([box()]);
+  const redraws = vi.spyOn(App.prototype, "render");
+  await elsewhere(box());
+  await settle();
+  expect(redraws).not.toHaveBeenCalled();
+  // One that does is drawn.
+  await elsewhere({ ...box(), x: 340, version: 9 });
+  expect(shown("box")).toMatchObject({ x: 340 });
+  expect(redraws).toHaveBeenCalled();
+  redraws.mockRestore();
+});
+
+test("another's change, taken while nothing is under way, is not sent back", async () => {
+  const { sent, elsewhere } = await open([box()]);
+  await elsewhere({ ...box(), x: 340, version: 9 });
+  await settle();
+  expect(shown("box")).toMatchObject({ x: 340 });
+  expect(sent).toEqual([]);
 });
 
 test("a drag is saved when it ends: a copy arriving meanwhile is taken, and the release wins over it", async () => {
