@@ -330,7 +330,8 @@ const beside = (of: Box, side: Side, size: { w: number; h: number }, clear: read
         : of.y - GAP - size.h,
     ...size,
   };
-  for (let step = 0; step < 100; step++) {
+  // Each step goes past one box for good.
+  for (let step = 0; step < clear.length; step++) {
     const hit = clear.find((box) => overlaps(at, box, GAP / 2));
     if (!hit) break;
     at = {
