@@ -11,6 +11,7 @@ import { expect, test } from "vitest";
 import { box, element, labelledBox, text } from "./editor/fixtures";
 import {
   act,
+  drag,
   fireEvent,
   mountEditor,
   openText,
@@ -456,4 +457,29 @@ test("a deleted bound label keeps its textarea and can return as an orphan", asy
   ]);
   expect(api.getSceneElements().map((each) => each.id)).toEqual(["text"]);
   expect(element(api, "text")).toMatchObject({ containerId: "box", originalText: "draft!" });
+});
+
+test("a move by arrow key is one undo step, however long the key is held", async () => {
+  const { api, canvas } = await mountEditor(labelledBox());
+  await drag(canvas, 350, 110, 80, 0);
+  const dragged = element(api, "box").x;
+  const press = (type: "keyDown" | "keyUp", key: string, ctrlKey = false) =>
+    act(async () => {
+      fireEvent[type](canvas, { key, code: key === "z" ? "KeyZ" : key, ctrlKey });
+    });
+  await press("keyDown", "ArrowRight");
+  await press("keyUp", "ArrowRight");
+  for (let held = 0; held < 3; held++) await press("keyDown", "ArrowRight");
+  await press("keyUp", "ArrowRight");
+  expect(element(api, "box").x).toBe(dragged + 4);
+  const label = element(api, "text").x;
+
+  await press("keyDown", "z", true);
+  expect(element(api, "box").x).toBe(dragged + 1);
+  expect(element(api, "text").x).toBe(label - 3);
+  await press("keyDown", "z", true);
+  expect(element(api, "box").x).toBe(dragged);
+  // Then the drag before them.
+  await press("keyDown", "z", true);
+  expect(element(api, "box").x).toBe(300);
 });

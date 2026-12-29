@@ -5083,6 +5083,8 @@ class App extends React.Component<AppProps, AppState> {
           }
         });
 
+      // The whole move is one undo step, however long the key was held.
+      this.store.scheduleCapture();
       this.setState({ suggestedBinding: null });
     }
 
