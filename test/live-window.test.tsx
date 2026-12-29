@@ -422,13 +422,20 @@ test("zooming and pointing at tiles draws nothing in them again, and a board's p
   expect(picture()?.transform).toContain("scale(0.9)");
   expect([ownerDraws, held?.draws]).toEqual(before);
 
-  // Laid out at the next doubling, so it stays sharp.
+  // Laid out anew once its tile is a quarter larger, not again on the way back.
   await act(async () => stand.zoomTo(1.5));
-  expect(laidOut()).toEqual(["960px", "548px"]);
-  expect(picture()?.transform).toContain("scale(0.75)");
+  expect(laidOut()).toEqual(["720px", "411px"]);
+  for (const zoom of [1.2, 1.5, 1.2]) await act(async () => stand.zoomTo(zoom));
+  expect(laidOut()).toEqual(["720px", "411px"]);
+  expect(picture()?.transform).toContain("scale(0.8)");
+  // Under half, it is laid out anew too; its head stops shrinking at 22 pixels.
   await act(async () => stand.zoomTo(0.4));
-  // Its head stops shrinking at 22 pixels.
-  expect(laidOut()).toEqual(["240px", "128px"]);
+  expect(laidOut()).toEqual(["192px", "98px"]);
+  // On a dense screen its canvas stays under 3,840 of the screen's pixels.
+  vi.stubGlobal("devicePixelRatio", 3);
+  await act(async () => stand.zoomTo(4));
+  vi.unstubAllGlobals();
+  expect(laidOut()[0]).toBe("1280px");
 });
 
 test("a tile takes its picture's height once its owner has drawn it, not while Matter waits", async () => {

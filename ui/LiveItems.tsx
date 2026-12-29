@@ -267,9 +267,9 @@ const TYPED_IN = 'textarea, [contenteditable]:not([contenteditable="false"])';
  * which the kit doesn't name: without it a tile keeps the shape it has. */
 const DRAWN = '.quark-slot-view:not([role="status"])';
 
-/** The most a held board's picture is laid out at, in `LIVE_WIDE`s: a tile
- * larger on screen enlarges it, so its canvas stays one a page can hold. */
-const SHARPEST = 8;
+/** The widest a held board's canvas gets, in the screen's own pixels: a tile
+ * larger than that enlarges its picture. */
+const WIDEST = 3840;
 
 /** One live item's tile. At rest it is a picture of the item: its head, with
  * the item's name as Matter stamped it and whose it is, over its owner's
@@ -326,7 +326,12 @@ const LiveTile = memo(
       if (drawn !== undefined && Math.abs(LIVE_HEAD + drawn - tall) >= 0.5)
         fit(id, LIVE_HEAD + drawn);
     }, [drawn, tall, id, fit]);
-    const [first] = useState(scale);
+    // A board is drawn in pixels: the scale it is laid out at is kept until
+    // its tile is a quarter larger or under half of it, so a zoom seldom
+    // draws it again and leaves it sharp.
+    const sharp = Math.min(scale, WIDEST / (LIVE_WIDE * window.devicePixelRatio));
+    const [laid, setLaid] = useState(sharp);
+    if (sharp > laid * 1.25 || sharp < laid / 2) setLaid(sharp);
     // Kept as the tile is zoomed and pointed at, which draws it again: only
     // the picture's scale changes then, not what is in it.
     const view = useMemo(
@@ -419,11 +424,7 @@ const LiveTile = memo(
           </div>
         </div>
       );
-    // A board is drawn in pixels: laid out as its tile is at the doubling of
-    // its first size that covers it (or falls 7% short), it stays sharp, a
-    // zoom seldom redraws it, and opening draws no more than is shown.
-    const laid = Math.min(SHARPEST, first * 2 ** Math.ceil(Math.log2(scale / first) - 0.1));
-    const roomAt = (at: number) => tall * at - LIVE_HEAD * liveHeadScale(at);
+    const roomAt = (at: number) => Math.max(1, tall * at - LIVE_HEAD * liveHeadScale(at));
     const wide = board ? LIVE_WIDE * laid : LIVE_WIDE;
     const high = board ? roomAt(laid) : drawn;
     // The preview whole in the room under the head: at the picture's scale,
@@ -438,7 +439,7 @@ const LiveTile = memo(
             the board's keys. */}
         <div ref={body} className="draw-live-body" tabIndex={-1} inert>
           <div
-            ref={preview}
+            ref={board ? undefined : preview}
             className="draw-live-preview"
             style={{
               width: wide,
