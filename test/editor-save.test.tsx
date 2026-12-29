@@ -55,8 +55,8 @@ const text = () => ({ ...unplacedText(), index: "a0" as FractionalIndex });
 type Thing = ExcalidrawElement;
 
 /** A store of one board, `plans`, answering commits as the backend does,
- * and the board held in a pane with the Controller beside it. */
-async function open(things: readonly Thing[]) {
+ * and the board held in `held` with the Controller beside it. */
+async function open(things: readonly Thing[], held: "pane" | "preview" = "pane") {
   const stored = new Map(things.map((each) => [each.id, JSON.stringify(each)]));
   const sent: { things: Thing[]; lost: string[] }[] = [];
   const run = testWindowPort();
@@ -93,7 +93,7 @@ async function open(things: readonly Thing[]) {
     run.window(
       <Suspense>
         <Controller client={testClient()} />
-        <Held id="plans" place="pane" framed={false} open={() => {}} client={testClient()} />
+        <Held id="plans" place={held} framed={false} open={() => {}} client={testClient()} />
       </Suspense>,
     ).element,
   );
@@ -295,3 +295,33 @@ const handle = (name: "se", id = "box"): [number, number] => {
     throw new Error(`${id} shows its ${name} handle`);
   return at(x + width / 2, y + height / 2);
 };
+
+test("a board to look at is whole at the size it is laid out at, whatever it is shown at", async () => {
+  // Shown 1000 by 800 (`test/editor/setup.ts`), as a tile scales its picture.
+  let laidOut = { width: 480, height: 274 };
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(() => laidOut.width);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => laidOut.height);
+  const resized: (() => void)[] = [];
+  const watch = vi.spyOn(window, "ResizeObserver").mockImplementation(
+    class {
+      constructor(heard: ResizeObserverCallback) {
+        resized.push(() => heard([], this));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  await open([box()], "preview");
+  watch.mockRestore();
+  expect(place().getAppState()).toMatchObject(laidOut);
+  expect(at(350, 150)).toEqual([240, 137]);
+
+  laidOut = { width: 960, height: 548 };
+  await act(async () => {
+    for (const heard of resized) heard();
+  });
+  await settle();
+  expect(place().getAppState()).toMatchObject(laidOut);
+  expect(at(350, 150)).toEqual([480, 274]);
+});
