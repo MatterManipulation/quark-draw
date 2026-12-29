@@ -80,6 +80,26 @@ const launch = Effect.gen(function* () {
 });
 type Scene = Effect.Success<typeof launch>["scene"];
 
+it.effect("a thing put beside a crowded one goes past every other, however many there are", () =>
+  Effect.gen(function* () {
+    const { quark, board, scene } = yield* launch;
+    const { made } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [
+        { ref: "hub", kind: "box", at: { x: 0, y: 0 } },
+        ...Array.from({ length: 110 }, (_, index) => ({
+          ref: `step ${index}`,
+          kind: "box" as const,
+          near: { of: "hub", side: "right" as const },
+        })),
+      ],
+    });
+    const things = yield* stored(scene);
+    const lefts = Object.values(made).map((id) => (things[id] as Stored).x);
+    expect(new Set(lefts).size).toBe(111);
+  }),
+);
+
 it.effect(
   "added things take the page's measure of their text, and arrows bind what they join",
   () =>
