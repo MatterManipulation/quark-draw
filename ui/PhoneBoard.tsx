@@ -1,21 +1,29 @@
 // A board's controls in the hand: its tools in Matter's bar, Undo as the head's glyph, the rest
 // in the page's "…". The editor draws this in place of its own narrow toolbar, menu and top row
 // (`renderPhoneUI`), as often as it drew those: never as a finger draws or moves the board.
-import { applyDarkModeFilter, STROKE_WIDTH_KEYS, THEME } from "@excalidraw/common";
+import {
+  applyDarkModeFilter,
+  getStrokeWidthByKey,
+  STROKE_WIDTH_KEYS,
+  THEME,
+} from "@excalidraw/common";
 import {
   actionChangeBackgroundColor,
   actionChangeStrokeColor,
   actionChangeStrokeWidth,
   actionClearCanvas,
 } from "@excalidraw/excalidraw/actions";
+import { getFormValue } from "@excalidraw/excalidraw/actions/actionProperties";
 import { resolveColorTarget } from "@excalidraw/excalidraw/actions/colorTargets";
 import type { ActionName } from "@excalidraw/excalidraw/actions/types";
+import { TOOLS } from "@excalidraw/excalidraw/components/Tools";
 import { HistoryChangedEvent } from "@excalidraw/excalidraw/history";
 import { useEmitter } from "@excalidraw/excalidraw/hooks/useEmitter";
 import type { AppState, PhoneUI, ToolType } from "@excalidraw/excalidraw/types";
 import {
   ActionMenu,
   ConfirmModal,
+  Icon,
   type IconName,
   type MenuAction,
   ModalBackdrop,
@@ -36,22 +44,25 @@ export type BoardActs = readonly Act[];
 interface Tool {
   readonly type: ToolType;
   readonly label: string;
-  readonly glyph: ToolGlyph;
+  /** Matter's own glyph for it; a shape has the desk's toolbar's. */
+  readonly glyph?: ToolGlyph;
 }
+const glyphOf = ({ type, glyph }: Tool): ReactNode =>
+  glyph ? <ToolIcon name={glyph} /> : TOOLS[type as keyof typeof TOOLS].icon;
 const SELECT: Tool = { type: "selection", label: "Select", glyph: "select" };
 const PEN: Tool = { type: "freedraw", label: "Pen", glyph: "pen" };
 const TEXT: Tool = { type: "text", label: "Text", glyph: "text" };
 const ERASER: Tool = { type: "eraser", label: "Eraser", glyph: "eraser" };
-const RECTANGLE: Tool = { type: "rectangle", label: "Rectangle", glyph: "rectangle" };
+const RECTANGLE: Tool = { type: "rectangle", label: "Rectangle" };
 /** What the one shape tool stands for: the last used, the others in its menu. */
 const SHAPES: readonly Tool[] = [
   RECTANGLE,
-  { type: "ellipse", label: "Ellipse", glyph: "ellipse" },
-  { type: "diamond", label: "Diamond", glyph: "diamond" },
-  { type: "arrow", label: "Arrow", glyph: "arrow" },
-  { type: "line", label: "Line", glyph: "line" },
-  { type: "stickynote", label: "Sticky note", glyph: "note" },
-  { type: "frame", label: "Frame", glyph: "frame" },
+  { type: "ellipse", label: "Ellipse" },
+  { type: "diamond", label: "Diamond" },
+  { type: "arrow", label: "Arrow" },
+  { type: "line", label: "Line" },
+  { type: "stickynote", label: "Sticky note" },
+  { type: "frame", label: "Frame" },
 ];
 
 const WIDTHS = { thin: "Thin", medium: "Medium", bold: "Bold" } as const;
@@ -211,7 +222,7 @@ function Tools({ app, actionManager, appState }: PhoneUI) {
       aria-pressed={active === tool.type || (tool === SELECT && active === "lasso")}
       onClick={() => pick(tool)}
     >
-      <ToolIcon name={tool.glyph} />
+      {glyphOf(tool)}
     </button>
   );
   return (
@@ -227,21 +238,18 @@ function Tools({ app, actionManager, appState }: PhoneUI) {
           aria-pressed={now !== undefined}
           onClick={(event) => (now ? shapes.button.onClick(event) : pick(last))}
         >
-          <ToolIcon name={last.glyph} />
+          {glyphOf(last)}
         </button>
-        <ActionMenu
-          menu={shapes}
-          label="Shapes"
-          name="Shapes"
-          groups={[
-            SHAPES.map((each) => ({
-              kind: "choice" as const,
-              label: each.label,
-              checked: each.type === active,
-              onSelect: () => pick(each),
-            })),
-          ]}
-        />
+        {shapes.open && (
+          <Shapes
+            active={active}
+            onClose={shapes.state.close}
+            onPick={(tool) => {
+              shapes.state.close();
+              pick(tool);
+            }}
+          />
+        )}
       </span>
       {button(TEXT)}
       {button(ERASER)}
@@ -262,6 +270,38 @@ function Tools({ app, actionManager, appState }: PhoneUI) {
         />
       )}
     </WindowDock>
+  );
+}
+
+/** The shapes there are, each after its own glyph, the desk's. */
+function Shapes({
+  active,
+  onPick,
+  onClose,
+}: {
+  readonly active: string;
+  readonly onPick: (tool: Tool) => void;
+  readonly onClose: () => void;
+}) {
+  return (
+    <ModalBackdrop onClose={onClose}>
+      <ModalPanel aria-label="Shapes" width="narrow" className="draw-shapes">
+        <h2>Shapes</h2>
+        {SHAPES.map((each) => (
+          <button
+            key={each.type}
+            type="button"
+            className="draw-shape-row"
+            aria-pressed={each.type === active}
+            onClick={() => onPick(each)}
+          >
+            {glyphOf(each)}
+            {each.label}
+            {each.type === active && <Icon name="check" />}
+          </button>
+        ))}
+      </ModalPanel>
+    </ModalBackdrop>
   );
 }
 
@@ -332,6 +372,16 @@ function Colours({
       </fieldset>
     );
   };
+  // What is selected has, none where that differs; with nothing selected, the next thing's.
+  const thickness = getFormValue(
+    things,
+    app,
+    (each) =>
+      STROKE_WIDTH_KEYS.find((key) => getStrokeWidthByKey(each.type, key) === each.strokeWidth) ??
+      null,
+    true,
+    (hasSelection) => (hasSelection ? null : appState.currentItemStrokeWidthKey),
+  );
   return (
     <ModalBackdrop onClose={onClose}>
       <ModalPanel aria-label="Colour" width="narrow" className="draw-colour-sheet">
@@ -339,9 +389,11 @@ function Colours({
         {row("backgroundColor")}
         <Segmented
           label="Thickness"
-          value={appState.currentItemStrokeWidthKey}
+          value={thickness ?? ""}
           options={STROKE_WIDTH_KEYS.map((value) => ({ value, label: WIDTHS[value] }))}
-          onChange={(value) => actionManager.executeAction(actionChangeStrokeWidth, "ui", value)}
+          onChange={(value) =>
+            value && actionManager.executeAction(actionChangeStrokeWidth, "ui", value)
+          }
         />
       </ModalPanel>
     </ModalBackdrop>

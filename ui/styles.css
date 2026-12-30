@@ -441,7 +441,7 @@
 .draw-tool:focus-visible {
   box-shadow: var(--matter-focus-ring);
 }
-.draw-tool-icon {
+.draw-tool > svg {
   width: 20px;
   height: 20px;
 }
@@ -487,4 +487,34 @@
 }
 .draw-colours .draw-tool {
   height: var(--matter-target);
+}
+/* The shapes, as Matter's own sheets have their rows. */
+.draw-shapes {
+  gap: 0;
+}
+.draw-shape-row {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--matter-row);
+  color: var(--matter-text);
+  font-size: var(--matter-size-body);
+}
+.draw-shape-row > svg {
+  flex: none;
+  fill: none;
+  width: 20px;
+  height: 20px;
+}
+.draw-shape-row > svg ~ svg {
+  margin-inline-start: auto;
+}
+.draw-shape-row:active {
+  background: var(--matter-press);
+}
+.draw-shape-row:focus-visible {
+  border-radius: var(--matter-radius-small);
+  box-shadow: var(--matter-focus-ring);
 }

@@ -637,7 +637,15 @@ test("in the hand the open board deleted gives the list back", async () => {
   run.set(Boards.state, { boards: [plans, sketch] });
   for (const { id } of [plans, sketch])
     run.set(BoardScene.scene, scene(thing("note", 1, "a0")), { board: id });
-  // The rows' pictures wait to be near; here none ever is.
+  const frame = await drawList(run, { id: "plans" });
+  await act(async () => rowOf("Launch plans")?.click());
+  expect(frame.actions().dock?.label).not.toBe("New board");
+  await act(async () => run.set(Boards.state, { boards: [sketch] }));
+  expect(frame.actions().dock?.label).toBe("New board");
+});
+
+/** The hand's list: its rows' pictures wait to be near, and here none ever is. */
+async function drawList(run: ReturnType<typeof testWindowPort>, start: { id?: string }) {
   vi.stubGlobal(
     "IntersectionObserver",
     class {
@@ -646,11 +654,38 @@ test("in the hand the open board deleted gives the list back", async () => {
     },
   );
   const frame = testFrame({ hand: true });
-  await draw(run, { id: "plans" }, frame);
+  await draw(run, start, frame);
+  return frame;
+}
+
+test("in the hand a first board that can't be made says why on the list", async () => {
+  const run = testWindowPort();
+  run.set(Boards.state, { boards: [] });
+  run.on(Boards.create, () => {
+    throw testFailure({ code: "STORE_FAILED", message: "Draw couldn't save this." });
+  });
+  await drawList(run, {});
+  const add = [...document.querySelectorAll("button")].find(
+    (each) => (each.getAttribute("aria-label") ?? each.textContent?.trim()) === "New board",
+  );
+  await act(async () => add?.click());
+  expect(container.querySelector('nav[aria-label="Boards"]')?.textContent).toContain(
+    "Draw couldn't save this.",
+  );
+});
+
+test("in the hand the list opens no editor: a board has one once it is gone to", async () => {
+  const run = testWindowPort();
+  run.set(Boards.state, { boards: [plans, sketch] });
+  for (const { id } of [plans, sketch])
+    run.set(BoardScene.scene, scene(thing("note", 1, "a0")), { board: id });
+  const frame = await drawList(run, { id: "plans" });
+  expect(editors.open).toHaveLength(0);
   await act(async () => rowOf("Launch plans")?.click());
-  expect(frame.actions().dock?.label).not.toBe("New board");
-  await act(async () => run.set(Boards.state, { boards: [sketch] }));
-  expect(frame.actions().dock?.label).toBe("New board");
+  expect(onBoard()).toEqual(["note"]);
+  // Back on the list its editor stays, as it is the one gone back to.
+  await act(async () => void frame.back());
+  expect(editors.open).toHaveLength(1);
 });
 
 test("a board that is gone says so, opens no other, and offers the way back", async () => {

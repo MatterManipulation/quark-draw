@@ -4033,6 +4033,14 @@ class App extends React.Component<AppProps, AppState> {
     }
   };
 
+  /** Draw's own: a stroke is the board's alone. Taken for a fling, it makes the
+   * browser swallow the next tap, on a tool or Undo. */
+  private keepTouch = (event: TouchEvent) => {
+    if (this.isInteractionEnabled() && event.cancelable) {
+      event.preventDefault();
+    }
+  };
+
   private onTouchEnd = (event: TouchEvent) => {
     if (!this.isInteractionEnabled()) {
       return;
@@ -6905,6 +6913,12 @@ class App extends React.Component<AppProps, AppState> {
       return;
     }
 
+    // Draw's own: a second finger moves the board and presses nothing. No
+    // pointerup would clear the button, and a board pressed isn't saved.
+    if (gesture.pointers.size > 1) {
+      return;
+    }
+
     this.setState({
       lastPointerDownWith: event.pointerType,
       cursorButton: "down",
@@ -6965,11 +6979,6 @@ class App extends React.Component<AppProps, AppState> {
       event.button !== POINTER_BUTTON.TOUCH &&
       event.button !== POINTER_BUTTON.ERASER
     ) {
-      return;
-    }
-
-    // don't select while panning
-    if (gesture.pointers.size > 1) {
       return;
     }
 
@@ -8757,6 +8766,13 @@ class App extends React.Component<AppProps, AppState> {
       this.props?.onPointerUp?.(activeTool, pointerDownState);
       this.onPointerUpEmitter.trigger(this.state.activeTool, pointerDownState, childEvent);
 
+      // Draw's own: only a genuine pointer up adds the stroke's last point. The
+      // cleanup's replay comes with a second finger's place, or a canceled one's.
+      if (newElement?.type === "freedraw" && childEvent.type !== "pointerup") {
+        this.actionManager.executeAction(actionFinalize);
+        return;
+      }
+
       if (newElement?.type === "freedraw") {
         const pointerCoords = viewportCoordsToSceneCoords(childEvent, this.state);
 
@@ -9616,10 +9632,12 @@ class App extends React.Component<AppProps, AppState> {
         passive: false,
       });
       this.interactiveCanvas.addEventListener(EVENT.TOUCH_END, this.onTouchEnd);
+      this.interactiveCanvas.addEventListener("touchmove", this.keepTouch, { passive: false });
       // -----------------------------------------------------------------------
     } else {
       this.interactiveCanvas?.removeEventListener(EVENT.TOUCH_START, this.onTouchStart);
       this.interactiveCanvas?.removeEventListener(EVENT.TOUCH_END, this.onTouchEnd);
+      this.interactiveCanvas?.removeEventListener("touchmove", this.keepTouch);
     }
   };
 

@@ -2,7 +2,7 @@
   "id": "draw",
   "title": "Draw",
   "version": "0.2.0",
-  "kit": "2026.12.30.02",
+  "kit": "2026.12.30.03",
   "description": "Boards you and your agents draw on, with live items from your other quarks.",
   "window": {
     "width": 1180,

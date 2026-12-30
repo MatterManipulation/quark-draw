@@ -7,6 +7,7 @@ import type { ExcalidrawImperativeAPI, PhoneUI } from "@excalidraw/excalidraw/ty
 import { testFrame } from "@matter/testing";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
+import { underway } from "../ui/merge.js";
 import { PhoneBoard } from "../ui/PhoneBoard.js";
 import { box } from "./editor/fixtures";
 import { drag, pointer } from "./editor/harness";
@@ -51,6 +52,25 @@ async function phoneBoard(elements: readonly ReturnType<typeof box>[] = []) {
     },
   };
 }
+/** One of several fingers on the board. */
+const finger = (
+  canvas: HTMLElement,
+  id: number,
+  phase: "Down" | "Move" | "Up",
+  x: number,
+  y: number,
+) =>
+  act(async () => {
+    fireEvent[`pointer${phase}`](canvas, {
+      clientX: x,
+      clientY: y,
+      pointerId: id,
+      pointerType: "touch",
+      button: 0,
+      buttons: phase === "Up" ? 0 : 1,
+    });
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
 const press = (name: string) =>
   act(async () => fireEvent.click(screen.getByRole("button", { name })));
 
@@ -70,7 +90,7 @@ test("the shape tool pressed again offers the others, and stays at the one picke
   const { api } = await phoneBoard();
   await press("Rectangle");
   await press("Rectangle");
-  await act(async () => fireEvent.click(screen.getByRole("menuitemradio", { name: "Arrow" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Arrow" })));
   expect(api.getAppState().activeTool.type).toBe("arrow");
   expect(screen.getByRole("button", { name: "Arrow" }).getAttribute("aria-pressed")).toBe("true");
 });
@@ -120,4 +140,39 @@ test("what is selected can be duplicated and deleted from the page's menu", asyn
   expect(api.getSceneElements()).toHaveLength(2);
   await act(async () => said("Delete").onSelect());
   expect(api.getSceneElements()).toHaveLength(1);
+});
+
+test("two fingers that zoom leave no gesture under way, so what is done next is saved", async () => {
+  const { canvas, api } = await phoneBoard([box()]);
+  await press("Select");
+  await finger(canvas, 1, "Down", 500, 400);
+  await finger(canvas, 2, "Down", 600, 500);
+  await finger(canvas, 2, "Move", 700, 600);
+  await finger(canvas, 2, "Up", 700, 600);
+  await finger(canvas, 1, "Up", 500, 400);
+  expect(api.getAppState().zoom.value).toBeGreaterThan(1);
+  expect(underway(api.getAppState())).toBe(false);
+});
+
+test("a second finger ends a stroke where the first one is", async () => {
+  const { canvas, api } = await phoneBoard();
+  await press("Pen");
+  await finger(canvas, 1, "Down", 200, 200);
+  for (let step = 1; step <= 20; step += 1)
+    await finger(canvas, 1, "Move", 200 + step * 4, 200 + step * 2);
+  await finger(canvas, 2, "Down", 700, 600);
+  await finger(canvas, 2, "Up", 700, 600);
+  await finger(canvas, 1, "Up", 280, 240);
+  const [stroke, ...others] = api.getSceneElements();
+  expect(others).toEqual([]);
+  expect([stroke?.width, stroke?.height]).toEqual([80, 40]);
+});
+
+test("the thickness shown is what is selected has, not what was drawn last", async () => {
+  const { canvas, api } = await phoneBoard([{ ...box(), strokeWidth: 4 }]);
+  expect(api.getAppState().currentItemStrokeWidthKey).toBe("medium");
+  await finger(canvas, 1, "Down", 350, 150);
+  await finger(canvas, 1, "Up", 350, 150);
+  await press("Colour");
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "Bold" }).checked).toBe(true);
 });

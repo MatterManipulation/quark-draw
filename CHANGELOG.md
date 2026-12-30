@@ -5,6 +5,7 @@
 - On a phone a board has the whole page. Its tools are in Matter's bar: select, pen, shape (tap it again for the others), text, eraser and colour. Undo is at the top, and everything else in the "…" beside it.
 - On a phone a finger that starts at the screen's left edge goes back to your boards, and draws nothing.
 - On a phone each board in the list has a small picture of what is on it, and holding one renames or deletes it.
+- On a touch screen a second finger no longer stretches the line being drawn, Undo after a zoom isn't lost, and a tool or Undo tapped right after a stroke is always taken.
 
 ## 0.2.0
 

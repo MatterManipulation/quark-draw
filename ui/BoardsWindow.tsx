@@ -28,7 +28,7 @@ import {
   useSidebar,
   WindowDock,
 } from "@matter/ui";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { type Board, Boards } from "../src/service.js";
 import { BoardEditor } from "./BoardEditor.js";
 import { BoardPicture } from "./BoardPicture.js";
@@ -72,7 +72,9 @@ export function BoardsWindow({ params }: PlaceProps<typeof views, "board">) {
       <main className="draw-main" data-hand={inHand || undefined}>
         <ListAfterDelete shown={shown?.id} />
         {shown ? (
-          <OpenBoard board={shown} open={(id) => navigate("board", { id })} />
+          <OnceShown key={shown.id}>
+            <OpenBoard board={shown} open={(id) => navigate("board", { id })} />
+          </OnceShown>
         ) : boards.length === 0 ? (
           <ListState className="draw-state">
             No boards yet
@@ -105,6 +107,15 @@ function ListAfterDelete({ shown }: { shown: string | undefined }) {
     had.current = shown;
   }, [shown, showList]);
   return null;
+}
+
+/** In the hand a board's editor is made once the person goes to it, not behind the list. */
+function OnceShown({ children }: { children: ReactNode }) {
+  const inHand = useInHand();
+  const { collapsed } = useSidebar();
+  const [gone, setGone] = useState(!inHand || collapsed);
+  if (!gone && (!inHand || collapsed)) setGone(true);
+  return gone ? children : null;
 }
 
 /** The board on show. In the hand its page's "…" has the acts its row has. */
@@ -263,7 +274,7 @@ export function BoardList({
       {ownBoards > 0 && <RunOn />}
       <ProblemNotice
         className="draw-sidebar-problem"
-        problem={ownBoards > 0 ? createProblem : undefined}
+        problem={ownBoards > 0 || inHand ? createProblem : undefined}
       />
       {/* Each computer's part stays drawn whatever the search finds: it
           holds that computer's renames and deletions under way. */}
@@ -403,7 +414,10 @@ function BoardRow({
   const menu = useActionMenu({ disabled: editing });
   const title = naming ?? board.title;
   const inHand = useInHand();
-  const count = board.things === 1 ? "1 thing" : `${board.things} things`;
+  const count =
+    board.things === 0 ? "Empty" : board.things === 1 ? "1 thing" : `${board.things} things`;
+  const toRename = { label: "Rename board…", onSelect: () => setEditing(true) };
+  const toDelete = { label: "Delete board…", danger: true, onSelect: remove };
   return (
     <li
       {...menu.target}
@@ -465,10 +479,12 @@ function BoardRow({
         label={`Options for ${title}`}
         name={title}
         detail={count}
-        groups={[
-          [{ label: "Rename board…", onSelect: () => setEditing(true) }],
-          [{ label: "Delete board…", danger: true, onSelect: remove }],
-        ]}
+        // At the desk the menu is words alone.
+        groups={
+          inHand
+            ? [[{ ...toRename, icon: "edit" }], [{ ...toDelete, icon: "delete" }]]
+            : [[toRename], [toDelete]]
+        }
       />
       {failure && (
         <div className="draw-board-said">

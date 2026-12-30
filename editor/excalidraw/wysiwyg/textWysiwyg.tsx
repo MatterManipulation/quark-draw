@@ -1195,8 +1195,19 @@ export const textWysiwyg = ({
   if (canvas && "ResizeObserver" in ownerWindow) {
     observer = new ownerWindow.ResizeObserver(() => {
       updateWysiwygStyle();
+      // Draw's own: a phone's keyboard comes up over the caret. The box scrolls
+      // to it as the browser does at a key (see onEditorBoxScroll).
+      const caret = app.props.renderPhoneUI && getCaretViewportBounds();
+      const hidden =
+        caret && editorBox ? caret.bottom - editorBox.getBoundingClientRect().bottom : 0;
+      if (editorBox && hidden > 0) {
+        editorBox.scrollTop = hidden;
+      }
     });
     observer.observe(canvas);
+    if (editorBox) {
+      observer.observe(editorBox);
+    }
   } else {
     ownerWindow.addEventListener("resize", updateWysiwygStyle);
   }
