@@ -126,6 +126,11 @@ export const MobileMenu = ({
     />
   ) : null;
 
+  if (app.props.renderPhoneUI)
+    return defaultUIEnabled && !appState.viewModeEnabled
+      ? app.props.renderPhoneUI({ app, actionManager, appState })
+      : null;
+
   return (
     <>
       {renderSidebars()}

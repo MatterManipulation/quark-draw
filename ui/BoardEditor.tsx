@@ -1,6 +1,6 @@
 import { Excalidraw, MainMenu } from "@excalidraw/excalidraw";
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
-import type { AppState, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import type { AppState, ExcalidrawImperativeAPI, PhoneUI } from "@excalidraw/excalidraw/types";
 import {
   useCall,
   useComputer,
@@ -9,13 +9,21 @@ import {
   useMatterVariables,
   useRead,
 } from "@matter/sdk/window";
-import { Button, ListState, ProblemNotice } from "@matter/ui";
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { Button, ListState, ProblemNotice, useInHand } from "@matter/ui";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { BoardScene, Boards, type Scene } from "../src/service.js";
-import { useLiveItems } from "./LiveItems.js";
+import { LiveItemsSheet, useLiveItems } from "./LiveItems.js";
 import { useMedia } from "./media.js";
 import { takeStored, underway } from "./merge.js";
 import { outbox, selections } from "./outbox.js";
+import { type BoardActs, PhoneBoard } from "./PhoneBoard.js";
 import { opening, revisions, type Stored, selection } from "./scene.js";
 
 /** One board in the editor, live: its content from `BoardScene.scene`,
@@ -27,13 +35,16 @@ export function BoardEditor({
   board,
   still = false,
   open,
+  acts,
 }: {
   board: string;
   still?: boolean;
   /** Shows another board in this place, where the place can. */
   open?: (board: string) => void;
+  /** The board's own acts, for its page's "…" in the hand. */
+  acts?: BoardActs;
 }) {
-  return <BoardRead key={board} board={board} still={still} open={open} />;
+  return <BoardRead key={board} board={board} still={still} open={open} acts={acts} />;
 }
 
 /** The editor's menu on a board: Export image, Keyboard shortcuts where
@@ -57,15 +68,17 @@ interface Parts {
   board: string;
   still: boolean;
   open: ((board: string) => void) | undefined;
+  acts: BoardActs | undefined;
 }
+const NO_ACTS: BoardActs = [];
 
-function BoardRead({ board, still, open }: Parts) {
+function BoardRead({ board, still, open, acts }: Parts) {
   const read = useRead(BoardScene.scene, { board });
   if (read.kind === "failed") return <ListState>{read.problem.message}</ListState>;
   const scene =
     read.kind === "ready" ? read.value : read.kind === "loading" ? read.last : undefined;
   if (!scene) return still ? null : <ListState tone="loading">Opening the board</ListState>;
-  return <Editor board={board} scene={scene} still={still} open={open} />;
+  return <Editor board={board} scene={scene} still={still} open={open} acts={acts} />;
 }
 
 /** What Draw doesn't offer, turned off through the editor's own props:
@@ -91,7 +104,7 @@ const fitted = (target: readonly OrderedExcalidrawElement[], still: boolean) => 
 const NO_EMBEDS = () => false;
 const TOO_LARGE = { message: "Something on this board is too large to keep." };
 
-function Editor({ board, scene, still, open }: Parts & { scene: Scene }) {
+function Editor({ board, scene, still, open, acts = NO_ACTS }: Parts & { scene: Scene }) {
   // The board's computer (`on`, its installation of Draw for the page's
   // life), by which the outbox keeps what waits for it, and the commit that
   // reaches it from any device, waiting for it while it is away
@@ -120,6 +133,13 @@ function Editor({ board, scene, still, open }: Parts & { scene: Scene }) {
   // One board has one selection, of the place last touched, by its computer.
   const selected = `${on} ${board}`;
   const theme = useMatterVariables()["color-scheme"]?.includes("light") ? "light" : "dark";
+  // In the hand the tools are Matter's bar and the page's head, not the editor's own.
+  const inHand = useInHand() && !still;
+  const [adding, setAdding] = useState(false);
+  const phone = useCallback(
+    (ui: PhoneUI) => <PhoneBoard ui={ui} acts={acts} onAdd={() => setAdding(true)} />,
+    [acts],
+  );
   const live = useLiveItems({ api, board, still, Picture: BoardEditor, open });
   const [stored, setStored] = useState<Stored>(() => ({
     things: scene.things,
@@ -177,6 +197,19 @@ function Editor({ board, scene, still, open }: Parts & { scene: Scene }) {
     return api.onChange(fit);
   }, [api, still]);
 
+  // In the hand the board slides in with its page, and out of it by a finger:
+  // the editor measures where it stands again once all of it is in sight, or
+  // what is drawn lands where the page was.
+  const frame = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!api || !inHand || !frame.current) return;
+    const watch = new IntersectionObserver(() => !api.isDestroyed && api.refresh(), {
+      threshold: [0.9, 0.99, 1],
+    });
+    watch.observe(frame.current);
+    return () => watch.disconnect();
+  }, [api, inHand]);
+
   // An agent's ask to show things (`show`): the board goes to them, to all
   // of it when none are named, each time it is asked while this place shows
   // the board. What was asked before it opened moves nothing.
@@ -217,8 +250,10 @@ function Editor({ board, scene, still, open }: Parts & { scene: Scene }) {
   const saving = !problem && lane.waiting.size > 0;
   return (
     <div
+      ref={frame}
       className="draw-editor"
       data-still={still || undefined}
+      data-hand={inHand || undefined}
       onPointerDownCapture={touched}
       onKeyDownCapture={touched}
       {...live.drop}
@@ -235,10 +270,12 @@ function Editor({ board, scene, still, open }: Parts & { scene: Scene }) {
         validateEmbeddable={NO_EMBEDS}
         UIOptions={UI_OPTIONS}
         {...live.editor}
+        {...(inHand && { renderPhoneUI: phone })}
       >
         {/* A board to look at has no controls, its menu among them. */}
-        {!still && BOARD_MENU}
+        {!still && !inHand && BOARD_MENU}
       </Excalidraw>
+      {adding && api && <LiveItemsSheet api={api} board={board} onClose={() => setAdding(false)} />}
       {!still && (
         <div className="draw-said" aria-live="polite">
           {saving && (

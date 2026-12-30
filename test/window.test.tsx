@@ -7,7 +7,7 @@
 // a change touched, `onChange`, `updateScene`). It opens its data as the
 // editor does, through the editor's `restoreElements`; the editor's own merge
 // (`reconcileElements`, `restoreElements`) is the real one.
-import { testClient, testFailure, testWindowPort } from "@matter/testing";
+import { testClient, testFailure, testFrame, testWindowPort } from "@matter/testing";
 import { act, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
@@ -240,6 +240,7 @@ let container: HTMLDivElement;
 /** What else a test drew beside the window: the Controller, a held board. */
 const others: { root: Root; node: HTMLDivElement }[] = [];
 afterEach(async () => {
+  vi.unstubAllGlobals();
   if (root) await act(async () => root?.unmount());
   root = undefined;
   container?.remove();
@@ -280,7 +281,11 @@ async function hold(run: ReturnType<typeof testWindowPort>, id: string, place: "
 
 /** The window at `start`, its place held as Matter holds it: each move
  * and each name it gives itself are kept. */
-async function draw(run: ReturnType<typeof testWindowPort>, start: { id?: string }) {
+async function draw(
+  run: ReturnType<typeof testWindowPort>,
+  start: { id?: string },
+  frame?: ReturnType<typeof testFrame>,
+) {
   await control(run);
   const Drawn = ui.View;
   if (!Drawn) throw new Error("Draw draws a window");
@@ -288,12 +293,14 @@ async function draw(run: ReturnType<typeof testWindowPort>, start: { id?: string
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  const win = run.window(
+  const view = (
     <Suspense>
       <View client={testClient()} />
-    </Suspense>,
-    { at: { view: "board", params: start } },
+    </Suspense>
   );
+  const win = run.window(frame ? frame.wrap(view) : view, {
+    at: { view: "board", params: start },
+  });
   await act(async () => root?.render(win.element));
   return {
     places: () => win.navigationRequests.map((each) => each.params),
@@ -623,6 +630,85 @@ test("the board's selection is the one of the place last touched; a place that g
   expect(selects(run)).toEqual([["note"], ["box"], ["note"]]);
   await act(async () => pane.root.unmount());
   expect(selects(run)).toEqual([["note"], ["box"], ["note"]]);
+});
+
+test("in the hand the open board deleted gives the list back", async () => {
+  const run = testWindowPort();
+  run.set(Boards.state, { boards: [plans, sketch] });
+  for (const { id } of [plans, sketch])
+    run.set(BoardScene.scene, scene(thing("note", 1, "a0")), { board: id });
+  const frame = await drawList(run, { id: "plans" });
+  await act(async () => rowOf("Launch plans")?.click());
+  expect(frame.actions().dock?.label).not.toBe("New board");
+  await act(async () => run.set(Boards.state, { boards: [sketch] }));
+  expect(frame.actions().dock?.label).toBe("New board");
+});
+
+/** The hand's list: its rows' pictures wait to be near, and here none ever is. */
+async function drawList(run: ReturnType<typeof testWindowPort>, start: { id?: string }) {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const frame = testFrame({ hand: true });
+  await draw(run, start, frame);
+  return frame;
+}
+
+test("in the hand a first board that can't be made says why on the list", async () => {
+  const run = testWindowPort();
+  run.set(Boards.state, { boards: [] });
+  run.on(Boards.create, () => {
+    throw testFailure({ code: "STORE_FAILED", message: "Draw couldn't save this." });
+  });
+  await drawList(run, {});
+  const add = [...document.querySelectorAll("button")].find(
+    (each) => (each.getAttribute("aria-label") ?? each.textContent?.trim()) === "New board",
+  );
+  await act(async () => add?.click());
+  expect(container.querySelector('nav[aria-label="Boards"]')?.textContent).toContain(
+    "Draw couldn't save this.",
+  );
+});
+
+test("in the hand the list opens no editor: a board has one once it is gone to", async () => {
+  const run = testWindowPort();
+  run.set(Boards.state, { boards: [plans, sketch] });
+  for (const { id } of [plans, sketch])
+    run.set(BoardScene.scene, scene(thing("note", 1, "a0")), { board: id });
+  const frame = await drawList(run, { id: "plans" });
+  expect(editors.open).toHaveLength(0);
+  await act(async () => rowOf("Launch plans")?.click());
+  expect(onBoard()).toEqual(["note"]);
+  // Back on the list its editor stays, as it is the one gone back to.
+  await act(async () => void frame.back());
+  expect(editors.open).toHaveLength(1);
+});
+
+test("in the hand a board with nothing on it isn't read for a picture", async () => {
+  const run = testWindowPort();
+  run.set(Boards.state, { boards: [plans, board("new", "New", "2026-11-11T09:00:00.000Z")] });
+  run.set(BoardScene.scene, scene(thing("note", 1, "a0")), { board: "plans" });
+  const near: ((seen: { isIntersecting: boolean }[]) => void)[] = [];
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(seen: (typeof near)[number]) {
+        near.push(seen);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  await draw(run, {}, testFrame({ hand: true }));
+  await act(async () => {
+    for (const seen of near) seen([{ isIntersecting: true }]);
+  });
+  const read = run.follows.filter((each) => each.member === "scene").map((each) => each.input);
+  expect(read).toEqual([{ board: "plans" }]);
 });
 
 test("a board that is gone says so, opens no other, and offers the way back", async () => {
