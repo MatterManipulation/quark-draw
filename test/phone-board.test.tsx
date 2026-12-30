@@ -168,6 +168,63 @@ test("a second finger ends a stroke where the first one is", async () => {
   expect([stroke?.width, stroke?.height]).toEqual([80, 40]);
 });
 
+/** Two fingers put down with `tool` chosen, the first moved a little by then, spread and lifted. */
+async function pinch(tool: "arrow" | "line" | "stickynote" | "rectangle" | "frame" | "text") {
+  const board = await phoneBoard([box()]);
+  const { canvas, api } = board;
+  await act(async () => api.setActiveTool({ type: tool }));
+  // At the box there is, which an arrow would hold on to.
+  await finger(canvas, 1, "Down", 350, 150);
+  await finger(canvas, 1, "Move", 354, 153);
+  await finger(canvas, 2, "Down", 600, 500);
+  await finger(canvas, 2, "Move", 700, 600);
+  await finger(canvas, 2, "Up", 700, 600);
+  await finger(canvas, 1, "Up", 354, 153);
+  return board;
+}
+
+test.each(["arrow", "line", "stickynote", "rectangle", "frame", "text"] as const)(
+  "two fingers that zoom with %s chosen leave nothing on the board",
+  async (tool) => {
+    const { api, said } = await pinch(tool);
+    expect(api.getAppState().zoom.value).toBeGreaterThan(1);
+    expect(api.getSceneElements().map((each) => each.type)).toEqual(["rectangle"]);
+    expect(api.getSceneElements()[0]?.boundElements ?? []).toEqual([]);
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(underway(api.getAppState())).toBe(false);
+    expect(said("Undo").disabled).toBe("Nothing to undo");
+    expect(api.getAppState().activeTool.type).toBe(tool);
+  },
+);
+
+test("two fingers that zoom with Text chosen on empty ground write nothing", async () => {
+  const { canvas, api } = await phoneBoard();
+  await act(async () => api.setActiveTool({ type: "text" }));
+  await finger(canvas, 1, "Down", 300, 300);
+  await finger(canvas, 2, "Down", 500, 400);
+  await finger(canvas, 2, "Up", 500, 400);
+  await finger(canvas, 1, "Up", 300, 300);
+  expect(api.getSceneElements()).toEqual([]);
+  expect(document.querySelector("textarea")).toBeNull();
+});
+
+test.each(["arrow", "rectangle"] as const)(
+  "a second finger keeps a drawn %s as the first one left it",
+  async (tool) => {
+    const { canvas, api } = await phoneBoard();
+    await act(async () => api.setActiveTool({ type: tool }));
+    await finger(canvas, 1, "Down", 200, 200);
+    for (let step = 1; step <= 20; step += 1)
+      await finger(canvas, 1, "Move", 200 + step * 4, 200 + step * 2);
+    await finger(canvas, 2, "Down", 700, 600);
+    await finger(canvas, 2, "Up", 700, 600);
+    await finger(canvas, 1, "Up", 280, 240);
+    const [drawn, ...others] = api.getSceneElements();
+    expect(others).toEqual([]);
+    expect([drawn?.width, drawn?.height]).toEqual([80, 40]);
+  },
+);
+
 test("the thickness shown is what is selected has, not what was drawn last", async () => {
   const { canvas, api } = await phoneBoard([{ ...box(), strokeWidth: 4 }]);
   expect(api.getAppState().currentItemStrokeWidthKey).toBe("medium");

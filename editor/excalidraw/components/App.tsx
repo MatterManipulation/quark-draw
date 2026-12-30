@@ -103,6 +103,7 @@ import {
   elementOverlapsWithFrame,
   embeddableURLValidator,
   excludeElementsInFramesFromSelection,
+  fixBindingsAfterDeletion,
   getBindingStrategyForDraggingBindingElementEndpoints,
   getBoundTextElement,
   getColorUpdate,
@@ -8770,6 +8771,37 @@ class App extends React.Component<AppProps, AppState> {
       // cleanup's replay comes with a second finger's place, or a canceled one's.
       if (newElement?.type === "freedraw" && childEvent.type !== "pointerup") {
         this.actionManager.executeAction(actionFinalize);
+        return;
+      }
+
+      // Draw's own: nor is a finger's press cut short so a tap. What it began
+      // goes, before a tool makes its default of it, unless it was drawn. A text
+      // that has words was there before.
+      if (
+        newElement &&
+        !multiElement &&
+        activeTool.type !== "autoshape" &&
+        childEvent.type !== "pointerup" &&
+        childEvent.pointerType === "touch" &&
+        (isTextElement(newElement)
+          ? !newElement.text
+          : Math.max(newElement.width, newElement.height) * this.state.zoom.value <
+            MINIMUM_ARROW_SIZE)
+      ) {
+        const elements = this.scene
+          .getElementsIncludingDeleted()
+          .filter((el) => el.id !== newElement.id);
+        fixBindingsAfterDeletion(elements, [newElement]);
+        this.updateScene({
+          elements,
+          appState: {
+            newElement: null,
+            suggestedBinding: null,
+            selectedLinearElement: null,
+            selectedElementIds: makeNextSelectedElementIds({}, this.state),
+          },
+          captureUpdate: CaptureUpdateAction.NEVER,
+        });
         return;
       }
 

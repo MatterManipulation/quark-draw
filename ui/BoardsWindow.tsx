@@ -446,7 +446,12 @@ function BoardRow({
           onClick={open}
           onDoubleClick={() => setEditing(true)}
         >
-          {inHand && <BoardPicture board={board.id} />}
+          {inHand &&
+            (board.things > 0 ? (
+              <BoardPicture board={board} />
+            ) : (
+              <span className="draw-picture" aria-hidden="true" />
+            ))}
           <span
             className={naming === undefined ? "draw-board-title" : "draw-board-title matter-naming"}
           >

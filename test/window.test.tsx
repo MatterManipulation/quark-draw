@@ -688,6 +688,29 @@ test("in the hand the list opens no editor: a board has one once it is gone to",
   expect(editors.open).toHaveLength(1);
 });
 
+test("in the hand a board with nothing on it isn't read for a picture", async () => {
+  const run = testWindowPort();
+  run.set(Boards.state, { boards: [plans, board("new", "New", "2026-11-11T09:00:00.000Z")] });
+  run.set(BoardScene.scene, scene(thing("note", 1, "a0")), { board: "plans" });
+  const near: ((seen: { isIntersecting: boolean }[]) => void)[] = [];
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(seen: (typeof near)[number]) {
+        near.push(seen);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  await draw(run, {}, testFrame({ hand: true }));
+  await act(async () => {
+    for (const seen of near) seen([{ isIntersecting: true }]);
+  });
+  const read = run.follows.filter((each) => each.member === "scene").map((each) => each.input);
+  expect(read).toEqual([{ board: "plans" }]);
+});
+
 test("a board that is gone says so, opens no other, and offers the way back", async () => {
   const run = testWindowPort();
   run.set(Boards.state, { boards: [plans] });
