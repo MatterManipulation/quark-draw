@@ -20,7 +20,16 @@ import type {
 import { CaptureUpdateAction, newElementWith } from "@excalidraw/excalidraw";
 import type { AppState, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { type GluonRef, gluonKey } from "@matter/sdk";
-import { Button, GluonBox, GluonList, Icon, Tooltip, usePopover } from "@matter/ui";
+import {
+  Button,
+  GluonBox,
+  GluonList,
+  Icon,
+  ModalBackdrop,
+  ModalPanel,
+  Tooltip,
+  usePopover,
+} from "@matter/ui";
 import {
   type ComponentType,
   type DragEvent,
@@ -625,6 +634,31 @@ function AddFromQuark({ api, board }: { api: ExcalidrawImperativeAPI; board: str
           placed.on,
         )}
     </div>
+  );
+}
+
+/** In the hand, the board's live items in a sheet, to add one from a quark. */
+export function LiveItemsSheet({
+  api,
+  board,
+  onClose,
+}: {
+  api: ExcalidrawImperativeAPI;
+  board: string;
+  onClose(): void;
+}) {
+  const [full, setFull] = useState(false);
+  return (
+    <ModalBackdrop onClose={onClose}>
+      <ModalPanel aria-label="Live items" width="narrow">
+        <LiveItemsList api={api} board={board} onFull={setFull} onDone={onClose} />
+        {full && (
+          <p className="draw-add-full" role="status">
+            {FULL}
+          </p>
+        )}
+      </ModalPanel>
+    </ModalBackdrop>
   );
 }
 

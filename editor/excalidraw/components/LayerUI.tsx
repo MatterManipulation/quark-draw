@@ -173,6 +173,8 @@ const LayerUI = ({
   useControlTooltips();
   const editorInterface = useEditorInterface();
   const appProps = useAppProps();
+  // Its own controls make a host's phone, whatever the width of its board.
+  const phone = editorInterface.formFactor === "phone" || Boolean(appProps.renderPhoneUI);
   const stylesPanelMode = useStylesPanelMode();
   const isCompactStylesPanel = stylesPanelMode === "compact";
   const tunnels = useInitializeTunnels();
@@ -583,7 +585,7 @@ const LayerUI = ({
           }
         />
       )}
-      {editorInterface.formFactor === "phone" && (
+      {phone && (
         <MobileMenu
           app={app}
           appState={appState}
@@ -601,7 +603,7 @@ const LayerUI = ({
           scrollBackToContentUIEnabled={scrollBackToContentUIEnabled}
         />
       )}
-      {editorInterface.formFactor !== "phone" && (
+      {!phone && (
         <>
           {appProps.viewportStatusFrame?.border && (
             <ViewportStatusBorder

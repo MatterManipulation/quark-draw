@@ -12,20 +12,27 @@ import {
   Button,
   Icon,
   ListState,
+  ModalBackdrop,
+  ModalPanel,
   ProblemNotice,
   RenameField,
   RunOn,
   relativeTime,
   SearchField,
   SidebarLayout,
+  TextField,
   Tooltip,
   useActionMenu,
+  useInHand,
   useNow,
   useSidebar,
+  WindowDock,
 } from "@matter/ui";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { type Board, Boards } from "../src/service.js";
 import { BoardEditor } from "./BoardEditor.js";
+import { BoardPicture } from "./BoardPicture.js";
+import type { BoardActs } from "./PhoneBoard.js";
 import type { Problem } from "./scene.js";
 import type { views } from "./views.js";
 
@@ -36,6 +43,7 @@ export function BoardsWindow({ params }: PlaceProps<typeof views, "board">) {
   const navigate = useNavigate<typeof views>();
   const boards = useLive(Boards.state, (state) => state.boards);
   const creating = useCall(Boards.create);
+  const inHand = useInHand();
   const shown = params.id === undefined ? boards[0] : boards.find((b) => b.id === params.id);
   useWindowName(shown?.title);
   const newest = boards[0]?.id;
@@ -43,9 +51,11 @@ export function BoardsWindow({ params }: PlaceProps<typeof views, "board">) {
     if (params.id === undefined && newest !== undefined) navigate("board", { id: newest });
   }, [params.id, newest, navigate]);
 
-  const create = async () => {
-    const made = await creating.run({});
-    if (made.ok) navigate("board", { id: made.value.id });
+  const create = async (made?: () => void) => {
+    const ran = await creating.run({});
+    if (!ran.ok) return;
+    navigate("board", { id: ran.value.id });
+    made?.();
   };
   const sidebar = (
     <BoardList
@@ -59,13 +69,14 @@ export function BoardsWindow({ params }: PlaceProps<typeof views, "board">) {
   );
   return (
     <SidebarLayout sidebar={sidebar} width={220}>
-      <main className="draw-main">
+      <main className="draw-main" data-hand={inHand || undefined}>
+        <ListAfterDelete shown={shown?.id} />
         {shown ? (
-          <BoardEditor board={shown.id} open={(id) => navigate("board", { id })} />
+          <OpenBoard board={shown} open={(id) => navigate("board", { id })} />
         ) : boards.length === 0 ? (
           <ListState className="draw-state">
             No boards yet
-            <Button size="sm" variant="primary" busy={creating.busy} onClick={create}>
+            <Button size="sm" variant="primary" busy={creating.busy} onClick={() => create()}>
               New board
             </Button>
             {/* Which computer the board is made on, with several. */}
@@ -82,6 +93,81 @@ export function BoardsWindow({ params }: PlaceProps<typeof views, "board">) {
         )}
       </main>
     </SidebarLayout>
+  );
+}
+
+/** In the hand the open board deleted, here or elsewhere, leaves the list in its place. */
+function ListAfterDelete({ shown }: { shown: string | undefined }) {
+  const { showList } = useSidebar();
+  const had = useRef(shown);
+  useEffect(() => {
+    if (had.current !== undefined && shown === undefined) showList();
+    had.current = shown;
+  }, [shown, showList]);
+  return null;
+}
+
+/** The board on show. In the hand its page's "…" has the acts its row has. */
+function OpenBoard({ board, open }: { board: Board; open(id: string): void }) {
+  const [naming, setNaming] = useState(false);
+  const removing = useCall(Boards.remove);
+  const { id } = board;
+  const { run } = removing;
+  const acts = useMemo(
+    (): BoardActs => [
+      { label: "Rename board…", icon: "edit", onSelect: () => setNaming(true) },
+      {
+        label: "Delete board…",
+        icon: "delete",
+        danger: true,
+        onSelect: () => void run({ board: id }),
+      },
+    ],
+    [id, run],
+  );
+  return (
+    <>
+      <BoardEditor board={id} open={open} acts={acts} />
+      <div className="draw-said">
+        {removing.problem && <ProblemNotice problem={removing.problem} />}
+      </div>
+      {naming && <NameSheet board={board} onClose={() => setNaming(false)} />}
+    </>
+  );
+}
+
+/** A board's new name, asked for in the hand. */
+function NameSheet({ board, onClose }: { board: Board; onClose(): void }) {
+  const renaming = useCall(Boards.rename);
+  const [title, setTitle] = useState(board.title);
+  return (
+    <ModalBackdrop onClose={onClose}>
+      <ModalPanel
+        as="form"
+        aria-label="Rename board"
+        width="narrow"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if ((await renaming.run({ board: board.id, title: title.trim() })).ok) onClose();
+        }}
+      >
+        <h2>Rename board</h2>
+        <TextField
+          aria-label="Board name"
+          autoFocus
+          maxLength={120}
+          value={title}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => setTitle(event.target.value)}
+        />
+        <ProblemNotice problem={renaming.problem} />
+        <div>
+          <Button type="submit" variant="primary" busy={renaming.busy} disabled={!title.trim()}>
+            Rename
+          </Button>
+        </div>
+      </ModalPanel>
+    </ModalBackdrop>
   );
 }
 
@@ -108,11 +194,16 @@ export function BoardList({
   shown: string | undefined;
   creating: boolean;
   createProblem: Problem | undefined;
-  create(): void;
+  /** Makes a board and shows it, then calls `made`. */
+  create(made?: () => void): void;
   /** Shows a board of the window's own computer in this window. */
   show(id: string): void;
 }) {
   const [query, setQuery] = useState("");
+  // In the hand the search and New board are in Matter's bar, and a board
+  // made there is gone to.
+  const inHand = useInHand();
+  const { picked } = useSidebar();
   const everywhere = useEverywhere(Boards.state);
   const words = query.trim().toLocaleLowerCase();
   const matching = (boards: readonly Board[]) =>
@@ -123,29 +214,51 @@ export function BoardList({
   // Nothing matches only once every computer has answered.
   const none =
     words !== "" && found.length === 0 && everywhere.every(({ read }) => read.state !== "reading");
+  const search = (
+    <SearchField
+      variant="quiet"
+      className="draw-search"
+      label="Search"
+      maxLength={120}
+      value={query}
+      onValue={setQuery}
+    />
+  );
+  // A computer with no boards isn't listed in the hand, while another has some.
+  const filled = everywhere.filter(
+    ({ read }) => read.state !== "ready" || read.value.boards.length > 0,
+  );
   return (
-    <nav className="draw-sidebar" aria-label="Boards">
-      <div className="draw-find">
-        <SearchField
-          variant="quiet"
-          className="draw-search"
-          label="Search"
-          maxLength={120}
-          value={query}
-          onValue={setQuery}
-        />
-        {/* With no boards, the one call to make one is the page's. */}
-        {ownBoards > 0 && (
-          <Tooltip label="New board">
-            <Button
-              aria-label="New board"
-              icon={<Icon name="add" />}
-              busy={creating}
-              onClick={create}
-            />
-          </Tooltip>
-        )}
-      </div>
+    <nav className="draw-sidebar" aria-label="Boards" data-hand={inHand || undefined}>
+      {inHand && (
+        <WindowDock
+          label="Boards"
+          lead={{
+            label: "New board",
+            icon: "add",
+            busy: creating,
+            onSelect: () => create(picked),
+          }}
+        >
+          {search}
+        </WindowDock>
+      )}
+      {!inHand && (
+        <div className="draw-find">
+          {search}
+          {/* With no boards, the one call to make one is the page's. */}
+          {ownBoards > 0 && (
+            <Tooltip label="New board">
+              <Button
+                aria-label="New board"
+                icon={<Icon name="add" />}
+                busy={creating}
+                onClick={() => create()}
+              />
+            </Tooltip>
+          )}
+        </div>
+      )}
       {/* Which computer a new board is made on, with several. */}
       {ownBoards > 0 && <RunOn />}
       <ProblemNotice
@@ -154,7 +267,7 @@ export function BoardList({
       />
       {/* Each computer's part stays drawn whatever the search finds: it
           holds that computer's renames and deletions under way. */}
-      <OnEach of={everywhere} level={3}>
+      <OnEach of={inHand && filled.length > 0 ? filled : everywhere} level={3}>
         {(computer) => (
           <ComputerBoards
             name={computer.named ? computer.name : undefined}
@@ -164,6 +277,9 @@ export function BoardList({
           />
         )}
       </OnEach>
+      {inHand && ownBoards === 0 && filled.length === 0 && (
+        <ListState className="draw-sidebar-state">No boards yet. Add one with +.</ListState>
+      )}
       {none && <ListState className="draw-sidebar-state">No board matches</ListState>}
     </nav>
   );
@@ -286,6 +402,8 @@ function BoardRow({
   // row, by its own button, and by the Menu key.
   const menu = useActionMenu({ disabled: editing });
   const title = naming ?? board.title;
+  const inHand = useInHand();
+  const count = board.things === 1 ? "1 thing" : `${board.things} things`;
   return (
     <li
       {...menu.target}
@@ -314,11 +432,13 @@ function BoardRow({
           onClick={open}
           onDoubleClick={() => setEditing(true)}
         >
+          {inHand && <BoardPicture board={board.id} />}
           <span
             className={naming === undefined ? "draw-board-title" : "draw-board-title matter-naming"}
           >
             {naming ?? board.title}
           </span>
+          {inHand && <span className="draw-board-count">{count}</span>}
           {Number.isFinite(at) && (
             <time className="draw-board-at" dateTime={board.at}>
               {relativeTime(at, now)}
@@ -326,7 +446,8 @@ function BoardRow({
           )}
         </button>
       )}
-      {!editing && (
+      {/* In the hand a finger held on the row opens its menu, and the open board's "…" has it. */}
+      {!editing && !inHand && (
         <span className="draw-row-menu">
           <Tooltip label={`Options for ${title}`}>
             <Button
@@ -342,6 +463,8 @@ function BoardRow({
       <ActionMenu
         menu={menu}
         label={`Options for ${title}`}
+        name={title}
+        detail={count}
         groups={[
           [{ label: "Rename board…", onSelect: () => setEditing(true) }],
           [{ label: "Delete board…", danger: true, onSelect: remove }],

@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- On a phone a board has the whole page. Its tools are in Matter's bar: select, pen, shape (tap it again for the others), text, eraser and colour. Undo is at the top, and everything else in the "…" beside it.
+- On a phone a finger that starts at the screen's left edge goes back to your boards, and draws nothing.
+- On a phone each board in the list has a small picture of what is on it, and holding one renames or deletes it.
+
 ## 0.2.0
 
 - An agent adding many things to a big board no longer holds it up: 200 boxes on a board of 5,000 things go in about 0.15 seconds, where they took 1.5.

@@ -68,6 +68,7 @@ const ExcalidrawBase = (props: ExcalidrawProps) => {
     renderTopLeftUI,
     renderTopRightUI,
     renderToolbarEnd,
+    renderPhoneUI,
     langCode = defaultLang.code,
     viewModeEnabled,
     interaction,
@@ -212,6 +213,7 @@ const ExcalidrawBase = (props: ExcalidrawProps) => {
           renderTopLeftUI={renderTopLeftUI}
           renderTopRightUI={renderTopRightUI}
           renderToolbarEnd={renderToolbarEnd}
+          renderPhoneUI={renderPhoneUI}
           langCode={langCode}
           viewModeEnabled={viewModeEnabled}
           interaction={interaction}

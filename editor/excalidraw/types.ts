@@ -46,6 +46,7 @@ import type {
 import type { GlobalPoint } from "@excalidraw/math";
 import type React from "react";
 import type { JSX } from "react";
+import type { ActionManager } from "./actions/manager";
 import type { Action } from "./actions/types";
 import type { Spreadsheet } from "./charts";
 import type { ClipboardData } from "./clipboard";
@@ -956,6 +957,10 @@ export interface ExcalidrawProps {
   renderTopRightUI?: (isMobile: boolean, appState: UIAppState) => JSX.Element | null;
   /** The host's own tools, at the end of the editor's toolbar. */
   renderToolbarEnd?: () => React.ReactNode;
+  /** The host's own controls for a phone, in place of the narrow toolbar, the
+   * menu, the top row and the context menu. Drawn anew as `LayerUI` is: not as
+   * the pointer moves, nor as the board does. */
+  renderPhoneUI?: (ui: PhoneUI) => React.ReactNode;
   langCode?: Language["code"];
   viewModeEnabled?: boolean;
   /**
@@ -1189,6 +1194,13 @@ export type AppProps = Merge<
   }
 >;
 
+/** What the host's phone controls work with. */
+export type PhoneUI = {
+  app: AppClassProperties;
+  actionManager: ActionManager;
+  appState: UIAppState;
+};
+
 /** A subset of App class properties that we need to use elsewhere
  * in the app, eg Manager. Factored out into a separate type to keep DRY. */
 export type AppClassProperties = {
@@ -1221,6 +1233,7 @@ export type AppClassProperties = {
   onInsertElements: App["onInsertElements"];
   onExportImage: App["onExportImage"];
   viewport: App["viewport"];
+  history: App["history"];
   wheel: App["wheel"];
   addFiles: App["addFiles"];
   addElementsFromPasteOrLibrary: App["addElementsFromPasteOrLibrary"];
