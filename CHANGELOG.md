@@ -1,9 +1,5 @@
 # Changes
 
-## Unreleased
-
-- The picture of a board an agent looks at is no longer drawn larger than the board, which takes about half the tokens on a small one.
-
 ## 0.2.0
 
 - An agent adding many things to a big board no longer holds it up: 200 boxes on a board of 5,000 things go in about 0.15 seconds, where they took 1.5.
