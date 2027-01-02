@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- The draw skill is a quarter as long: it says what an agent needs for boxes, arrows and live items, and keeps the format of everything else in a file read only when needed.
+
 ## 0.2.0
 
 - An agent adding many things to a big board no longer holds it up: 200 boxes on a board of 5,000 things go in about 0.15 seconds, where they took 1.5.

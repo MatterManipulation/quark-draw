@@ -342,7 +342,7 @@ export type NewArrow = typeof NewArrow.Type;
  * and completes (`./elements.ts`). */
 export const RawElement = Schema.Record(Schema.String, Schema.Json).annotate({
   description:
-    "The editor's element JSON (the draw skill's format). `ref` names it in this call; `containerId` and bindings take refs or ids.",
+    "The editor's element JSON (the draw skill's `elements.md`). `ref` names it in this call; `containerId` and bindings take refs or ids.",
 });
 export type RawElement = typeof RawElement.Type;
 /** A turn in radians, clockwise around a thing's centre. */
