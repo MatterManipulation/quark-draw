@@ -2054,8 +2054,10 @@ export const updateBoundPoint = (
     binding == null ||
     // We only need to update the other end if this is a 2 point line element
     (binding.elementId !== bindableElement.id && arrow.points.length > 2) ||
-    // Initial arrow created on pointer down needs to not update the points
-    pointsEqual(arrow.points[arrow.points.length - 1]!, pointFrom<LocalPoint>(0, 0))
+    // Initial arrow created on pointer down needs to not update the points.
+    // One bound at both ends is drawn already: what it joins lay on each other
+    (!(arrow.startBinding && arrow.endBinding) &&
+      pointsEqual(arrow.points[arrow.points.length - 1]!, pointFrom<LocalPoint>(0, 0)))
   ) {
     return null;
   }
