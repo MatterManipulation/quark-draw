@@ -143,12 +143,12 @@ export const thingsOf = (
       return `${title}, ${at}, drawn at ${Math.round(scale * 100)}%.${small}`;
     });
 
-  /** What a change already written made or moved, pictured. The change stands
-   * whether or not the page draws it, so this never fails: it says why there
-   * is no picture. */
-  const changePictured = (title: string, { after, things }: Change<unknown>) => {
-    const left = things.flatMap(({ id }) => (after.byId.has(id) ? [id] : []));
-    if (!left.length) return Effect.succeed("No picture: the change left nothing new to show.");
+  /** What a change already written did, pictured: the region around `ids`,
+   * what the call made or named. The change stands whether or not the page
+   * draws it, so this never fails: it says why there is no picture. */
+  const changePictured = (title: string, after: Board, ids: readonly string[]) => {
+    const left = ids.filter((id) => after.byId.has(id));
+    if (!left.length) return Effect.succeed("No picture: nothing of it is left on the board.");
     const none = Effect.succeed(
       "The change is made, but Matter's window drew no picture of it. Don't repeat it: `matter_draw_look` can try again.",
     );
@@ -197,14 +197,18 @@ export const thingsOf = (
         adding(before, { things: placing, arrows, elements }, env),
       );
       const answer = yield* commit(board, change);
-      return look ? { ...answer, picture: yield* changePictured(title, change) } : answer;
+      if (!look) return answer;
+      const ids = [...Object.values(answer.made), ...answer.arrows, ...answer.elements];
+      return { ...answer, picture: yield* changePictured(title, change.after, ids) };
     }),
     edit: Effect.fn(function* ({ board, changes, look }) {
       const { title, board: before } = yield* read(board);
       const change = yield* measured((env) => changing(before, changes, env));
       yield* commit(board, change);
       const answer = answerOf(change);
-      return look ? `${answer}\n${yield* changePictured(title, change)}` : answer;
+      return look
+        ? `${answer}\n${yield* changePictured(title, change.after, change.answer)}`
+        : answer;
     }),
     erase: Effect.fn(function* ({ board, things }) {
       const { board: before } = yield* read(board);

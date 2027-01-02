@@ -777,6 +777,16 @@ it.effect("add and edit picture what they changed when asked to, and only then",
     ]);
     expect(edited.drawn).toMatchObject([{ id: api, y: 1000 }]);
 
+    // What only follows or is joined, far off, isn't shown; a thing named for its words is, whole.
+    yield* quark.agent.call(Things.add, { board, arrows: [{ from: api, to: far, text: "to" }] });
+    for (const change of [
+      { thing: api, at: { x: 0, y: 1100 } },
+      { thing: api, text: "API" },
+    ]) {
+      const { ask } = yield* seen("matter_draw_edit", { changes: [change], look: true });
+      expect(ask).toMatchObject({ region: { x: -40, y: 1060, w: 280, h: 160 } });
+    }
+
     const plain = yield* quark.agent.mcp("matter_draw_edit", {
       board,
       changes: [{ thing: far, fill: "red" }],
@@ -826,7 +836,7 @@ it.effect("a change asked to be pictured stays made, and says so, when no pictur
       look: true,
     });
     expect(removed).toBe(
-      "Removed: it had no text left.\nNo picture: the change left nothing new to show.",
+      "Removed: it had no text left.\nNo picture: nothing of it is left on the board.",
     );
   }),
 );
