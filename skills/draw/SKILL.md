@@ -11,7 +11,7 @@ A board is shared: the person sees each change as you make it, and moves and fix
 
 **Act in a few calls.** One `matter_draw_add` takes up to 200 each of `things`, `arrows` and `elements`: draw a whole board in a call or two.
 
-**Place with intent.** Give `at` when the layout matters, with `"center": true` for a title or caption, as you can't measure text. Leave `size` out unless asked: a box is 200x80, an ellipse 220x100, a diamond 240x120, a note 250x250 and a frame 480x320, and shapes grow taller to fit their text (a diamond with five words to about 170).
+**Place with intent.** Give `at` when the layout matters, with `"center": true` for a title or caption, as you can't measure text. Leave `size` out unless asked: a box is 200x80, an ellipse 220x100, a diamond 240x120, a note 250x250 and a frame 480x320, and shapes grow taller to fit their text (a diamond with five words to 170 or 220).
 
 **Taste.**
 - Short labels: a few words per box. Put longer thoughts on notes.
@@ -29,7 +29,7 @@ A board is shared: the person sees each change as you make it, and moves and fix
 
 A live item is another quark's thing held on the board and drawn live by its owner: a terminal, a browser tab, a PDF, a Code thread. Find it with `matter_gluons`, which answers `{quark: {id, …}, gluons: [{kind, id, title}]}`, and put it in `add`'s `things` as `{"ref": "term", "item": {"quark": <quark.id>, "kind": <kind>, "id": <id>}}`.
 
-- Its tile is 480 wide unless you give `size.w`, and keeps its item's shape whatever `size.h` says.
+- Its tile is 480 wide unless you give `size.w`, and takes its item's shape once a window draws it, whatever `size.h` says: a terminal is about 282 tall, a PDF 444.
 - An item is on a board once: adding it again answers its tile's id and moves nothing. A board holds at most 24.
 - Erasing a tile takes it off the board; the item stays its owner's. Holding it grants nothing: use the item through its own quark's tools.
 
