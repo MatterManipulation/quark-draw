@@ -67,9 +67,10 @@ const storedOf = (made: readonly ExcalidrawElement[]): Thing[] | undefined => {
  * line not measured whole after it is made with that line's words' measures
  * summed, a fraction of a pixel from the page's. */
 const ASKS = 3;
-/** The picture's longer side at most, in pixels, and the most it enlarges. */
+/** The picture's longer side at most, in pixels, and the most it enlarges:
+ * an agent pays by the pixel, and reads the board's words at their own size. */
 const LOOK_PIXELS = 1600;
-const LOOK_ZOOM = 2;
+const LOOK_ZOOM = 1;
 /** Room around the things looked at. */
 const LOOK_MARGIN = 40;
 
