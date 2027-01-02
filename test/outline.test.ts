@@ -103,9 +103,9 @@ it("says the board's name, its selection, a line per thing and per arrow, labels
       thing({ id: "gone", type: "rectangle", index: "a9", isDeleted: true }),
     ),
   );
-  expect(outline(board, "Launch plan", ["api", "api-label", "nowhere"])).toBe(
+  expect(outline(board, { id: "b1", title: "Launch plan" }, ["api", "api-label", "nowhere"])).toBe(
     [
-      'Board "Launch plan": 7 things.',
+      'Board "Launch plan" (b1): 7 things.',
       "Selected: api",
       'f1 frame "Launch" at -20,-20 size 700x300',
       'api box "API\\ngateway" at 10,21 size 200x80 in f1',
@@ -132,7 +132,7 @@ it("pages a board past the answer's bound at whole lines, and goes on from where
   const seen: string[] = [];
   let from: string | undefined;
   for (let page = 0; page < 10; page++) {
-    const text = outline(board, "Big", [], from) as string;
+    const text = outline(board, { id: "b2", title: "Big" }, [], from) as string;
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(OUTLINE_BYTES + 200);
     const lines = text.split("\n");
     const more = /^More: read the outline again with from "(.+)"\.$/.exec(lines.at(-1) ?? "");
@@ -146,5 +146,5 @@ it("pages a board past the answer's bound at whole lines, and goes on from where
   expect(from).toBeDefined();
   expect(seen).toEqual(many.map((_, at) => `t${at}`));
   // An id no longer on the board answers nothing to page from.
-  expect(outline(board, "Big", [], "nowhere")).toBeUndefined();
+  expect(outline(board, { id: "b2", title: "Big" }, [], "nowhere")).toBeUndefined();
 });
