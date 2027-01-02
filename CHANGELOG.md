@@ -3,6 +3,7 @@
 ## Unreleased
 
 - An agent changes up to 200 things in one call, all or none: `edit` takes a list of changes and also moves, resizes and turns, so `move` is gone.
+- An arrow between two things that lay on each other joins them again once they part, rather than staying behind with no length.
 
 ## 0.2.0
 
