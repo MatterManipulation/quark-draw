@@ -1,7 +1,7 @@
 // A board as compact text an agent acts on, and the words a thing is named
 // by in a call's line. Pure: it reads the editor's things as they are stored.
 import { DEFAULT_STICKY_NOTE_BG } from "@excalidraw/common";
-import { hasBackground, hasStrokeColor } from "@excalidraw/element";
+import { hasBackground, hasStrokeColor, isFrameLikeElement } from "@excalidraw/element";
 import type {
   ExcalidrawArrowElement,
   ExcalidrawElement,
@@ -9,7 +9,7 @@ import type {
   ExcalidrawTextElement,
 } from "@excalidraw/element/types";
 import { liveItemOf } from "../ui/live-items.js";
-import { type Board, fillNameOf, inkNameOf, shortOf, thingOn } from "./making.js";
+import { type Board, fillNameOf, inkNameOf, SIZES, shortOf, thingOn } from "./making.js";
 
 /** What an outline's page may hold: under Matter's 64 KB answer, with room
  * for the line saying how to go on. */
@@ -87,9 +87,28 @@ const colorsOf = (element: ExcalidrawElement) => {
   return [...(fill && !plain ? [fill] : []), ...(ink && ink !== "black" ? [`ink ${ink}`] : [])];
 };
 
+/** A box of the size a new one takes, as a line would say it. */
+const isUsualBox = (element: ExcalidrawElement) =>
+  kindOf(element) === "box" &&
+  round(element.width) === SIZES.box.w &&
+  round(element.height) === SIZES.box.h;
+
+/** The frame a thing is listed under: none for a frame, or once it is gone. */
+const holderOf = (element: ExcalidrawElement, board: Board) => {
+  const frame = element.frameId ? board.byId.get(element.frameId) : undefined;
+  return frame && isFrameLikeElement(frame) && !isFrameLikeElement(element) ? frame : undefined;
+};
+
+/** What a line ends with: the frame holding its thing, unless `listed` under it. */
+const frameOf = (element: ExcalidrawElement, board: Board, listed: boolean) =>
+  element.frameId && !(listed && holderOf(element, board))
+    ? [`in ${shortOf(board, element.frameId)}`]
+    : [];
+
 /** One thing's line: id, kind, text, a live item's kind and owner, place,
- * size, its colours, its turn, the frame holding it. */
-export const thingLine = (element: ExcalidrawElement, board: Board) => {
+ * size, its colours, its turn, the frame holding it. One `listed` in the
+ * outline leaves out what the outline's head and order say. */
+const thingLine = (element: ExcalidrawElement, board: Board, listed: boolean) => {
   const text = textOf(element, board);
   const item = liveItemOf(element);
   const parts = [
@@ -97,10 +116,12 @@ export const thingLine = (element: ExcalidrawElement, board: Board) => {
     ...(text ? [quoted(text)] : []),
     ...(item ? [`(${item.kind} of ${item.quark.title})`] : []),
     `at ${round(element.x)},${round(element.y)}`,
-    `size ${round(element.width)}x${round(element.height)}`,
+    ...(listed && isUsualBox(element)
+      ? []
+      : [`size ${round(element.width)}x${round(element.height)}`]),
     ...colorsOf(element),
     ...(element.angle ? [turnedOf(element.angle)] : []),
-    ...(element.frameId ? [`in ${shortOf(board, element.frameId)}`] : []),
+    ...frameOf(element, board, listed),
   ];
   return parts.join(" ");
 };
@@ -114,37 +135,56 @@ const endOf = (arrow: ExcalidrawArrowElement, end: "start" | "end", board: Board
 };
 
 /** One arrow's line: what it joins, its label, its ink, the frame holding it. */
-export const arrowLine = (arrow: ExcalidrawArrowElement, board: Board) => {
+const arrowLine = (arrow: ExcalidrawArrowElement, board: Board, listed: boolean) => {
   const text = textOf(arrow, board);
   const parts = [
     `${shortOf(board, arrow.id)} arrow ${endOf(arrow, "start", board)} -> ${endOf(arrow, "end", board)}`,
     ...(text ? [quoted(text)] : []),
     ...colorsOf(arrow),
-    ...(arrow.frameId ? [`in ${shortOf(board, arrow.frameId)}`] : []),
+    ...frameOf(arrow, board, listed),
   ];
   return parts.join(" ");
 };
 
-export const lineOf = (element: ExcalidrawElement, board: Board) =>
+/** A thing's or an arrow's line; on its own, it says everything. */
+export const lineOf = (element: ExcalidrawElement, board: Board, listed = false) =>
   element.type === "arrow"
-    ? arrowLine(element as ExcalidrawArrowElement, board)
-    : thingLine(element, board);
+    ? arrowLine(element as ExcalidrawArrowElement, board, listed)
+    : thingLine(element, board, listed);
 
-/** The board as an agent reads it: its name, id and what is selected, then a
- * line per thing in the board's order, then a line per arrow. Past
- * `OUTLINE_BYTES` it stops at a whole line and says where to go on; `from`
- * goes on from that thing. Answers nothing for a `from` no longer there. */
+/** The outline's order: things in the board's order, then arrows, and what a
+ * frame holds, in that order too, right after it. */
+const orderedOf = (board: Board) => {
+  const lines = board.elements.filter((element) => !isLabel(element));
+  const apart = [
+    ...lines.filter((element) => element.type !== "arrow"),
+    ...lines.filter((element) => element.type === "arrow"),
+  ];
+  const under = new Map<string | undefined, ExcalidrawElement[]>();
+  for (const element of apart) {
+    const holder = holderOf(element, board)?.id;
+    const held = under.get(holder);
+    if (held) held.push(element);
+    else under.set(holder, [element]);
+  }
+  return (under.get(undefined) ?? []).flatMap((element) => [
+    element,
+    ...(under.get(element.id) ?? []),
+  ]);
+};
+
+/** The board as an agent reads it: its name, id, what is selected and what its
+ * lines leave out, then a line per thing and arrow (`orderedOf`), a frame's
+ * indented under it. Past `OUTLINE_BYTES` it stops at a whole line and says
+ * where to go on; `from` goes on from that thing, after the line of the frame
+ * it is under. Answers nothing for a `from` no longer there. */
 export const outline = (
   board: Board,
   { id, title }: { readonly id: string; readonly title: string },
   selected: readonly string[],
   from?: string,
 ): string | undefined => {
-  const lines = board.elements.filter((element) => !isLabel(element));
-  const ordered = [
-    ...lines.filter((element) => element.type !== "arrow"),
-    ...lines.filter((element) => element.type === "arrow"),
-  ];
+  const ordered = orderedOf(board);
   const first = from === undefined ? ordered[0] : thingOn(board, from);
   const start = from === undefined ? 0 : ordered.findIndex(({ id }) => id === first?.id);
   if (start < 0) return undefined;
@@ -159,10 +199,19 @@ export const outline = (
       : "Nothing selected.",
   ];
   const out = from === undefined ? head : [`${name}, from ${shortOf(board, first?.id ?? from)}:`];
+  const leftOut = [
+    ...(ordered.some(isUsualBox) ? [`A box without a size is ${SIZES.box.w}x${SIZES.box.h}.`] : []),
+    ...(ordered.some((element) => holderOf(element, board))
+      ? ["What a frame holds is indented under it."]
+      : []),
+  ];
+  if (leftOut.length) out.push(leftOut.join(" "));
+  const holder = first && holderOf(first, board);
+  if (holder) out.push(lineOf(holder, board, true));
   let bytes = Buffer.byteLength(out.join("\n"));
   for (let index = start; index < ordered.length; index++) {
     const element = ordered[index] as ExcalidrawElement;
-    const line = lineOf(element, board);
+    const line = `${holderOf(element, board) ? "  " : ""}${lineOf(element, board, true)}`;
     const size = Buffer.byteLength(line) + 1;
     if (bytes + size > OUTLINE_BYTES && index > start) {
       out.push(`More: read the outline again with from "${shortOf(board, element.id)}".`);

@@ -105,7 +105,7 @@ export type Placing = NewShape | Tile;
 /** Space between things the board places, and around what it looks for. */
 const GAP = 60;
 /** Sizes a thing takes without one given: a label wraps in it and grows it. */
-const SIZES: Record<Exclude<Kind, "text">, { w: number; h: number }> = {
+export const SIZES: Record<Exclude<Kind, "text">, { w: number; h: number }> = {
   box: { w: 200, h: 80 },
   ellipse: { w: 220, h: 100 },
   diamond: { w: 240, h: 120 },
