@@ -252,8 +252,8 @@ it("the published schema keeps what an agent must know and leaves the far limits
   const published = (tool: string) =>
     JSON.stringify(Schema.toJsonSchemaDocument(inputOf(tool)).schema);
   const add = published("add");
+  // A new board's title alone says how long it may be.
   for (const tool of ["add", "edit", "erase"])
-    // A new board's title alone says how long it may be.
     expect(published(tool).replace('"maxLength":120', "")).not.toMatch(
       /"(minimum|maximum|minLength|maxLength|minItems)"|anyOf/,
     );
