@@ -1,9 +1,5 @@
 # Changes
 
-## Unreleased
-
-- An agent is told plainly when an arrow can't attach to a line, a pen stroke or another arrow, when it uses a name twice, and when it gives an unknown colour; a text size on something without words no longer refuses the whole call.
-
 ## 0.2.0
 
 - An agent adding many things to a big board no longer holds it up: 200 boxes on a board of 5,000 things go in about 0.15 seconds, where they took 1.5.
