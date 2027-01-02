@@ -721,6 +721,116 @@ it.effect("a picture the page doesn't draw fails in time", () =>
   }),
 );
 
+it.effect("add and edit picture what they changed when asked to, and only then", () =>
+  Effect.gen(function* () {
+    const quark = yield* runQuark({ folder: join(import.meta.dirname, "..") });
+    const { id: board } = yield* quark.call(Boards.create, { title: "Launch plan" });
+    yield* standIn(quark);
+    // No picture is asked of the page without `look`, or the call would wait for it.
+    const { made, ...rest } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [
+        { ref: "far", kind: "box", text: "Far", at: { x: 5000, y: 0 } },
+        { ref: "title", kind: "text", text: "Old", at: { x: 5000, y: 400 } },
+      ],
+    });
+    expect(rest).toEqual({ arrows: [], elements: [] });
+    const [far, title] = [made.far, made.title] as [string, string];
+
+    /** The tool's answer once the page drew, and what it was asked to draw. */
+    const seen = (tool: string, input: Record<string, unknown>) =>
+      Effect.gen(function* () {
+        const acting = yield* Effect.forkScoped(quark.agent.mcp(tool, { board, ...input }));
+        const { pictures } = yield* quark.until(Page.asks, (state) => state.pictures.length > 0);
+        const ask = pictures[0] as (typeof pictures)[number];
+        yield* quark.call(Page.drew, { ask: ask.id, png: PIXEL });
+        const { content } = yield* Fiber.join(acting);
+        expect(content).toContainEqual(
+          expect.objectContaining({ type: "image", mimeType: "image/png", data: PIXEL }),
+        );
+        const text = (content as { type: string; text?: string }[])[0]?.text ?? "";
+        return { text, ask, drawn: ask.things.map((each) => JSON.parse(each) as Stored) };
+      });
+
+    const added = yield* seen("matter_draw_add", {
+      things: [{ ref: "api", kind: "box", at: { x: 0, y: 0 }, size: { w: 200, h: 80 } }],
+      look: true,
+    });
+    const answer = JSON.parse(added.text) as { made: { api: string }; picture: string };
+    const { api } = answer.made;
+    expect(answer.picture).toBe("Launch plan, -40,-40 to 240,120, drawn at 200%.");
+    expect(added.ask).toMatchObject({ region: { x: -40, y: -40, w: 280, h: 160 }, scale: 2 });
+    expect(added.drawn.map(({ id }) => id)).toEqual([api]);
+
+    // Around where the thing went, as the change left it, and not around what it removed.
+    const edited = yield* seen("matter_draw_edit", {
+      changes: [
+        { thing: title, text: "" },
+        { thing: api, at: { x: 0, y: 1000 } },
+      ],
+      look: true,
+    });
+    expect(edited.text.split("\n")).toEqual([
+      "Removed: it had no text left.",
+      `${api} box at 0,1000 size 200x80`,
+      "Launch plan, -40,960 to 240,1120, drawn at 200%.",
+    ]);
+    expect(edited.drawn).toMatchObject([{ id: api, y: 1000 }]);
+
+    const plain = yield* quark.agent.mcp("matter_draw_edit", {
+      board,
+      changes: [{ thing: far, fill: "red" }],
+    });
+    expect(plain.content).toHaveLength(1);
+    expect(JSON.stringify(plain.content)).not.toContain("drawn at");
+  }),
+);
+
+it.effect("a change asked to be pictured stays made, and says so, when no picture comes", () =>
+  Effect.gen(function* () {
+    const { quark, board, scene } = yield* launch;
+    yield* standIn(quark);
+    const unseen = "The change is made, but Matter's window drew no picture of it.";
+    const adding = yield* Effect.forkScoped(
+      quark.agent.call(Things.add, {
+        board,
+        things: [{ ref: "title", kind: "text", text: "Launch" }],
+        look: true,
+      }),
+    );
+    yield* quark.until(Page.asks, (state) => state.pictures.length > 0);
+    yield* TestClock.adjust("20 seconds");
+    const { made, picture } = yield* Fiber.join(adding);
+    const title = made.title as string;
+    expect(picture).toContain(unseen);
+    expect((yield* stored(scene))[title]).toMatchObject({ text: "Launch", isDeleted: false });
+
+    // The page's own code failing is no different to the change.
+    const editing = yield* Effect.forkScoped(
+      quark.agent.call(Things.edit, {
+        board,
+        changes: [{ thing: title, stroke: "red" }],
+        look: true,
+      }),
+    );
+    const { pictures } = yield* quark.until(Page.asks, (state) => state.pictures.length > 0);
+    const ask = pictures[0] as (typeof pictures)[number];
+    yield* quark.call(Page.failed, { ask: ask.id, message: "no canvas" });
+    expect((yield* Fiber.join(editing)).split("\n").at(-1)).toContain(unseen);
+    expect((yield* stored(scene))[title]).toMatchObject({ strokeColor: "#e03131" });
+
+    // Nothing left to picture asks nothing of the page.
+    const removed = yield* quark.agent.call(Things.edit, {
+      board,
+      changes: [{ thing: title, text: "" }],
+      look: true,
+    });
+    expect(removed).toBe(
+      "Removed: it had no text left.\nNo picture: the change left nothing new to show.",
+    );
+  }),
+);
+
 /** The agent's `call`, made while the page measures its text; meanwhile the
  * person drags `thing` 1000 to the right in the window. Answers the call's
  * failure. */

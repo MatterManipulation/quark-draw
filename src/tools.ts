@@ -120,17 +120,10 @@ export const thingsOf = (
       return change.answer;
     });
 
-  const handlers = {
-    outline: Effect.fn(function* ({ board, from }) {
-      const { title, board: things } = yield* read(board);
-      const scene = open.get(board);
-      const selected = scene ? (yield* scene.state.get).selected : [];
-      const text = outline(things, title, selected, from);
-      if (text === undefined) return yield* new ThingGone({ thing: from ?? "" });
-      return text;
-    }),
-    look: Effect.fn(function* ({ board, things: ids }) {
-      const { title, board: things } = yield* read(board);
+  /** Attaches a picture of the board, or of the region around `ids`, to the
+   * call's answer; answers what it shows. */
+  const pictured = (title: string, things: Board, ids?: readonly string[]) =>
+    Effect.gen(function* () {
       const found = regionOf(things, ids);
       if (Result.isFailure(found)) return yield* found.failure;
       if (!found.success) return `${title} is empty.`;
@@ -148,6 +141,37 @@ export const thingsOf = (
       const at = `${Math.round(region.x)},${Math.round(region.y)} to ${Math.round(region.x + region.w)},${Math.round(region.y + region.h)}`;
       const small = scale < 0.5 ? " Name things to look closer." : "";
       return `${title}, ${at}, drawn at ${Math.round(scale * 100)}%.${small}`;
+    });
+
+  /** What a change already written made or moved, pictured. The change stands
+   * whether or not the page draws it, so this never fails: it says why there
+   * is no picture. */
+  const changePictured = (title: string, { after, things }: Change<unknown>) => {
+    const left = things.flatMap(({ id }) => (after.byId.has(id) ? [id] : []));
+    if (!left.length) return Effect.succeed("No picture: the change left nothing new to show.");
+    const none = Effect.succeed(
+      "The change is made, but Matter's window drew no picture of it. Don't repeat it: `matter_draw_look` can try again.",
+    );
+    return pictured(title, after, left).pipe(
+      Effect.catch(() => none),
+      Effect.catchDefect((defect) =>
+        Effect.andThen(Effect.logError("A change's picture failed", defect), none),
+      ),
+    );
+  };
+
+  const handlers = {
+    outline: Effect.fn(function* ({ board, from }) {
+      const { title, board: things } = yield* read(board);
+      const scene = open.get(board);
+      const selected = scene ? (yield* scene.state.get).selected : [];
+      const text = outline(things, title, selected, from);
+      if (text === undefined) return yield* new ThingGone({ thing: from ?? "" });
+      return text;
+    }),
+    look: Effect.fn(function* ({ board, things: ids }) {
+      const { title, board: things } = yield* read(board);
+      return yield* pictured(title, things, ids);
     }),
     show: Effect.fn(function* ({ board, things: ids }) {
       const { title, board: things } = yield* read(board);
@@ -162,23 +186,25 @@ export const thingsOf = (
         ? `The window of ${title} went to ${counted(ids.length, THINGS)}.`
         : `The window of ${title} shows all of it.`;
     }),
-    add: Effect.fn(function* ({ board, things, arrows, elements }) {
+    add: Effect.fn(function* ({ board, things, arrows, elements, look }) {
       // Each live item named first, as Matter stamps it and its owner
       // describes it now; its failure is Matter's, passed on as it is.
       const placing: Placing[] = [];
       for (const thing of things ?? [])
         placing.push("item" in thing ? { ...thing, item: yield* Gluons.named(thing.item) } : thing);
-      const { board: before } = yield* read(board);
+      const { title, board: before } = yield* read(board);
       const change = yield* measured((env) =>
         adding(before, { things: placing, arrows, elements }, env),
       );
-      return yield* commit(board, change);
+      const answer = yield* commit(board, change);
+      return look ? { ...answer, picture: yield* changePictured(title, change) } : answer;
     }),
-    edit: Effect.fn(function* ({ board, changes }) {
-      const { board: before } = yield* read(board);
+    edit: Effect.fn(function* ({ board, changes, look }) {
+      const { title, board: before } = yield* read(board);
       const change = yield* measured((env) => changing(before, changes, env));
       yield* commit(board, change);
-      return answerOf(change);
+      const answer = answerOf(change);
+      return look ? `${answer}\n${yield* changePictured(title, change)}` : answer;
     }),
     erase: Effect.fn(function* ({ board, things }) {
       const { board: before } = yield* read(board);

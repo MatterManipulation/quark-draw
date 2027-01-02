@@ -392,6 +392,10 @@ export const Changes = Schema.Array(OneChange)
     description: "An arrow moved, resized or turned on its own lets go of what it joined.",
   });
 
+const LookAfter = Schema.optionalKey(Schema.Boolean).annotate({
+  description: "Answers with a picture of what changed too.",
+});
+
 /** What agents read and draw on a board with, as a person does in its window. */
 export const Things = defineService("things", {
   outline: {
@@ -458,11 +462,14 @@ export const Things = defineService("things", {
       ),
       arrows: Schema.optionalKey(Schema.Array(NewArrow).check(Schema.isMaxLength(ADD_MOST))),
       elements: Schema.optionalKey(Schema.Array(RawElement).check(Schema.isMaxLength(ADD_MOST))),
+      look: LookAfter,
     },
     output: Schema.Struct({
       made: Schema.Record(Schema.String, Schema.String),
       arrows: Schema.Array(Schema.String),
       elements: Schema.Array(Schema.String),
+      /** What the picture shows, or why there is none; only with `look`. */
+      picture: Schema.optionalKey(Schema.String),
     }),
     errors: [
       BoardGone,
@@ -486,6 +493,7 @@ export const Things = defineService("things", {
     input: {
       board: BoardId,
       changes: Changes,
+      look: LookAfter,
     },
     output: Schema.String,
     errors: [
