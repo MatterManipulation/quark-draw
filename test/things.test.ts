@@ -567,7 +567,7 @@ it.effect("an answer past what Matter carries stops at a whole line, with every 
 it("a change of nothing, and no changes, are refused in plain words", () => {
   const refused = (changes: unknown) => String(Schema.decodeUnknownExit(Changes)(changes));
   expect(refused([{ thing: "a" }])).toContain("Say what to change about this thing");
-  expect(refused([])).toContain("Give at least one change.");
+  expect(refused([])).toContain("Give at least one change");
   expect(refused([{ thing: "a", angle: 0 }])).toMatch(/^Success/);
 });
 

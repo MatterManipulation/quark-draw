@@ -253,7 +253,10 @@ it("the published schema keeps what an agent must know and leaves the far limits
     JSON.stringify(Schema.toJsonSchemaDocument(inputOf(tool)).schema);
   const add = published("add");
   for (const tool of ["add", "edit", "erase"])
-    expect(published(tool)).not.toMatch(/"(minimum|maximum|minLength|maxLength|minItems)"|anyOf/);
+    // A new board's title alone says how long it may be.
+    expect(published(tool).replace('"maxLength":120', "")).not.toMatch(
+      /"(minimum|maximum|minLength|maxLength|minItems)"|anyOf/,
+    );
   expect(add).toContain("bronze, or any CSS colour");
   expect(add).toContain("A `ref` of this call, or an id on the board");
   expect(add).toContain("draw skill");
