@@ -70,7 +70,7 @@ const quoted = (text: string) => {
     : JSON.stringify(text);
 };
 
-/** A thing's turn, in the radians `move` takes and in degrees. */
+/** A thing's turn, in the radians `edit` takes and in degrees. */
 const turnedOf = (angle: number) =>
   `turned ${Number(angle.toFixed(4))} rad (${round((angle * 180) / Math.PI)}°)`;
 

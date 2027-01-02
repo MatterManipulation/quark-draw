@@ -20,25 +20,25 @@ import {
   type Board,
   boardOf,
   type Change,
+  changing,
   type Erasure,
-  editing,
   erasing,
   erasure,
   inRegion,
   measuring,
-  moving,
   type Placing,
   regionOf,
   shortOf,
   thingOn,
 } from "./making.js";
-import { lineOf, nameOf, outline } from "./outline.js";
+import { lineOf, nameOf, OUTLINE_BYTES, outline } from "./outline.js";
 import type { PageAsks } from "./page.js";
 import type { openScenes, Writer } from "./scenes.js";
 import {
   BoardNotOpen,
   type NewArrow,
   type NewThing,
+  type OneChange,
   type RawElement,
   THING_MAX,
   ThingGone,
@@ -69,8 +69,11 @@ const storedOf = (made: readonly ExcalidrawElement[]): Thing[] | undefined => {
  * line not measured whole after it is made with that line's words' measures
  * summed, a fraction of a pixel from the page's. */
 const ASKS = 3;
-/** The picture's longer side at most, in pixels, and the most it enlarges. */
+/** The picture's longer side at most, in pixels. An agent pays by the pixel
+ * and reads the board's words at their own size, so only a small region is
+ * enlarged: until it is `LOOK_SMALL` long, or `LOOK_ZOOM` times its size. */
 const LOOK_PIXELS = 1600;
+const LOOK_SMALL = 800;
 const LOOK_ZOOM = 2;
 /** Room around the things looked at. */
 const LOOK_MARGIN = 40;
@@ -143,7 +146,8 @@ export const thingsOf = (
         w: w + LOOK_MARGIN * 2,
         h: h + LOOK_MARGIN * 2,
       };
-      const scale = Math.min(LOOK_ZOOM, LOOK_PIXELS / Math.max(region.w, region.h));
+      const long = Math.max(region.w, region.h);
+      const scale = Math.min(LOOK_ZOOM, Math.max(LOOK_SMALL / long, 1), LOOK_PIXELS / long);
       const drawn = inRegion(things, region).map((element) => JSON.stringify(element));
       const png = yield* page.draw(drawn, region, scale);
       yield* Call.attach({ image: png, mimeType: "image/png" });
@@ -186,17 +190,9 @@ export const thingsOf = (
         elements: answer.elements.map(short),
       };
     }),
-    edit: Effect.fn(function* ({ board, ...input }) {
+    edit: Effect.fn(function* ({ board, changes }) {
       const { board: before } = yield* read(board);
-      const change = yield* measured((env) => editing(before, input, env));
-      yield* commit(board, change);
-      return answerOf(change);
-    }),
-    move: Effect.fn(function* ({ board, thing, at, near, size, angle }) {
-      const { board: before } = yield* read(board);
-      const change = yield* measured((env) =>
-        moving(before, { thing, at, near, size, angle }, env),
-      );
+      const change = yield* measured((env) => changing(before, changes, env));
       yield* commit(board, change);
       return answerOf(change);
     }),
@@ -216,29 +212,15 @@ export const thingsOf = (
       Effect.map(read(board), ({ title, board: on }) =>
         addLine(title, things ?? [], arrows ?? [], elements ?? [], on),
       ),
-    edit: ({ board, thing, text, stroke, fill, fontSize, textAlign }) =>
-      Effect.map(read(board), ({ board: things }) => {
-        const found = thingOn(things, thing);
-        if (!found) return undefined;
-        const name = nameOf(found, things);
-        const colour = [fill, stroke].filter((each) => each !== undefined).join(" and ");
-        const words = text?.trim();
-        const styled = fontSize !== undefined || textAlign !== undefined;
-        if (words === undefined && !colour && styled) return callLine`Restyle the words on ${name}`;
-        if (words === undefined) return colour ? callLine`Colour ${name} ${colour}` : undefined;
-        if (!words)
-          return colour ? callLine`Clear ${name} and colour it ${colour}` : callLine`Clear ${name}`;
-        return colour
-          ? callLine`Write ${words} on ${name} and colour it ${colour}`
-          : callLine`Write ${words} on ${name}`;
-      }),
-    move: ({ board, thing, at, near, size }) =>
-      Effect.map(read(board), ({ board: things }) => {
-        const found = thingOn(things, thing);
-        if (!found) return undefined;
-        const name = nameOf(found, things);
-        if (at || near) return callLine`Move ${name}`;
-        return size ? callLine`Resize ${name}` : callLine`Turn ${name}`;
+    edit: ({ board, changes }) =>
+      Effect.map(read(board), ({ title, board: things }) => {
+        const named = new Set(changes.map(({ thing }) => thingOn(things, thing)));
+        const [one] = named;
+        const [change] = changes;
+        if (named.has(undefined) || !one || !change) return undefined;
+        if (named.size > 1) return said([`Change ${counted(named.size, THINGS)} on `, ""], title);
+        const name = nameOf(one, things);
+        return changes.length > 1 ? callLine`Change ${name}` : changeLine(change, name);
       }),
     show: ({ board, things: ids }) =>
       Effect.map(read(board), ({ title, board: things }) => {
@@ -268,10 +250,39 @@ export const thingsOf = (
 /** What `Gluons.named` needs, which the kit doesn't export by name. */
 type GluonNames = Effect.Services<ReturnType<typeof Gluons.named>>;
 
-/** A changed thing's line in the outline, as it is now. */
-const answerOf = (change: Change<string>) => {
-  const thing = change.after.byId.get(change.answer);
-  return thing ? lineOf(thing, change.after) : "Removed: it had no text left.";
+/** Each change's thing as its outline line, as it is now, in the order given.
+ * Past what an answer holds it stops at a whole line and says so. */
+const answerOf = ({ answer, after }: Change<readonly string[]>) => {
+  const lines: string[] = [];
+  let bytes = 0;
+  for (const id of answer) {
+    const thing = after.byId.get(id);
+    const line = thing ? lineOf(thing, after) : "Removed: it had no text left.";
+    bytes += Buffer.byteLength(line) + 1;
+    if (bytes > OUTLINE_BYTES)
+      return [...lines, "All changes were made: read the outline for the rest."].join("\n");
+    lines.push(line);
+  }
+  return lines.join("\n");
+};
+
+/** One change's line: what it does to the thing's words and colour, or else
+ * to its place. */
+const changeLine = (change: OneChange, name: string) => {
+  const { text, stroke, fill, fontSize, textAlign, at, near, size } = change;
+  const colour = [fill, stroke].filter((each) => each !== undefined).join(" and ");
+  const words = text?.trim();
+  if (words)
+    return colour
+      ? callLine`Write ${words} on ${name} and colour it ${colour}`
+      : callLine`Write ${words} on ${name}`;
+  if (words !== undefined)
+    return colour ? callLine`Clear ${name} and colour it ${colour}` : callLine`Clear ${name}`;
+  if (colour) return callLine`Colour ${name} ${colour}`;
+  if (fontSize !== undefined || textAlign !== undefined)
+    return callLine`Restyle the words on ${name}`;
+  if (at || near) return callLine`Move ${name}`;
+  return size ? callLine`Resize ${name}` : callLine`Turn ${name}`;
 };
 
 /** `callLine` over words made as it runs: `parts` around the names, as a
