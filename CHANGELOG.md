@@ -1,9 +1,5 @@
 # Changes
 
-## Unreleased
-
-- An agent can name a board by its title, and draw on a new board in one step, so drawing starts sooner.
-
 ## 0.2.0
 
 - An agent adding many things to a big board no longer holds it up: 200 boxes on a board of 5,000 things go in about 0.15 seconds, where they took 1.5.
