@@ -241,9 +241,11 @@ const At = Schema.Struct({
 export type At = typeof At.Type;
 const Size = Schema.Struct({ w: Length, h: Length });
 export const SIDES = ["right", "left", "above", "below"] as const;
-const Near = Schema.Struct({ of: ThingRef, side: Schema.Literals(SIDES) }).annotate({
-  description: "Beside that thing, in the first free place on that side.",
-});
+const near = (of: typeof ThingId) =>
+  Schema.Struct({ of, side: Schema.Literals(SIDES) }).annotate({
+    description: "Beside that thing, in the first free place on that side.",
+  });
+const Near = near(ThingRef);
 export const KINDS = ["box", "ellipse", "diamond", "note", "text", "frame"] as const;
 export type Kind = (typeof KINDS)[number];
 /** The editor's palette by name (its shades for fills and inks), or any colour
@@ -370,7 +372,7 @@ export const OneChange = Schema.Struct({
   fontSize: Schema.optionalKey(FontSize),
   textAlign: Schema.optionalKey(TextAlign),
   at: Schema.optionalKey(At),
-  near: Schema.optionalKey(Near),
+  near: Schema.optionalKey(near(ThingId)),
   size: Schema.optionalKey(Size),
   angle: Schema.optionalKey(Angle),
 }).check(

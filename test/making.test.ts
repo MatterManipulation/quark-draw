@@ -110,7 +110,9 @@ it("an arrow whose things lay on each other joins them again once they part", ()
     ),
   );
   const { a, b } = made.answer.made as { a: string; b: string };
-  const on = Result.getOrThrow(changing(made.after, [{ thing: a, at: { x: 0, y: 160 } }], env)).after;
+  const on = Result.getOrThrow(
+    changing(made.after, [{ thing: a, at: { x: 0, y: 160 } }], env),
+  ).after;
   const { after } = Result.getOrThrow(changing(on, [{ thing: b, at: { x: 0, y: 320 } }], env));
   const arrow = after.byId.get(made.answer.arrows[0] as string);
   expect(arrow?.y).toBeGreaterThan(240);
