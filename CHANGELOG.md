@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- An agent changes up to 200 things in one call, all or none: `edit` takes a list of changes and also moves, resizes and turns, so `move` is gone.
+
 ## 0.2.0
 
 - An agent adding many things to a big board no longer holds it up: 200 boxes on a board of 5,000 things go in about 0.15 seconds, where they took 1.5.
