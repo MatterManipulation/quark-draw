@@ -1,7 +1,8 @@
 // The outline: a board as the text an agent reads, from the editor's things
 // as stored, and its pages.
+import * as Result from "effect/Result";
 import { expect, it } from "vitest";
-import { boardOf } from "../src/making.js";
+import { boardOf, regionOf } from "../src/making.js";
 import { OUTLINE_BYTES, outline } from "../src/outline.js";
 
 const thing = (fields: Record<string, unknown>) =>
@@ -147,4 +148,52 @@ it("pages a board past the answer's bound at whole lines, and goes on from where
   expect(seen).toEqual(many.map((_, at) => `t${at}`));
   // An id no longer on the board answers nothing to page from.
   expect(outline(board, "Big", [], "nowhere")).toBeUndefined();
+});
+
+it("names each thing by the shortest start of its id no other has, all of it where another goes on from it", () => {
+  const ids = ["abcd", "abcdefgh", "abcdefxy", "wxyz0123", "pq"];
+  const board = boardOf(
+    texts(
+      ...ids.map((id, at) =>
+        thing({ id, type: "rectangle", index: `a${at}`, x: at * 1000, frameId: "wxyz0123" }),
+      ),
+      thing({ id: "wxyz9999", type: "rectangle", isDeleted: true }),
+    ),
+  );
+  const lines = (outline(board, "Ids", ["abcdefxy"]) as string).split("\n");
+  expect(lines[1]).toBe("Selected: abcdefx");
+  expect(lines.slice(2).map((line) => line.split(" ")[0])).toEqual([
+    "abcd",
+    "abcdefg",
+    "abcdefx",
+    "wxyz",
+    "pq",
+  ]);
+  expect(lines[2]).toMatch(/ in wxyz$/);
+  const xOf = (id: string) => Result.getOrThrow(regionOf(board, [id]))?.x;
+  // A whole id wins over the start of another.
+  expect(["abcd", "abcdefx", "wxyz", "pq"].map(xOf)).toEqual([0, 2000, 3000, 4000]);
+});
+
+it("says a thing's colours by the names edit takes, and nothing for a new thing's own", () => {
+  const colours = (type: string, backgroundColor: string, strokeColor: string) => {
+    const points = [
+      [0, 0],
+      [100, 50],
+    ];
+    const one = thing({ id: "it", type, backgroundColor, strokeColor, points, containerId: null });
+    return outline(boardOf(texts(one)), "Colours", [])
+      ?.split("\n")[2]
+      ?.replace(/^it \w+ (at 0,0 size 100x50|\(0,0\) -> \(100,50\))/, "");
+  };
+  expect(colours("rectangle", "transparent", "#1e1e1e")).toBe("");
+  expect(colours("rectangle", "#a5d8ff", "#e03131")).toBe(" blue ink red");
+  expect(colours("ellipse", "#1971c2", "#A5D8FF")).toBe(" #1971c2 ink #a5d8ff");
+  expect(colours("diamond", "rgb(1, 2, 3)", "#1e1e1e")).toBe(" #010203");
+  expect(colours("stickynote", "#ffdf6b", "#1e1e1e")).toBe("");
+  expect(colours("stickynote", "#ffec99", "#1e1e1e")).toBe(" yellow");
+  expect(colours("text", "transparent", "#2f9e44")).toBe(" ink green");
+  expect(colours("arrow", "transparent", "#e03131")).toBe(" ink red");
+  expect(colours("line", "#a5d8ff", "#e03131")).toBe(" ink red");
+  expect(colours("frame", "transparent", "#bbb")).toBe("");
 });

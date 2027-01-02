@@ -4,6 +4,7 @@
 
 import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
+import { reseed } from "@excalidraw/common";
 import { runQuark, startQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -71,8 +72,10 @@ const stored = (scene: Scene) =>
 const labelOf = (things: Record<string, Stored>, id: string) =>
   Object.values(things).find((thing) => thing.containerId === id && !thing.isDeleted);
 
-/** A board open in a window for the whole test, as a person has it. */
+/** A board open in a window for the whole test, as a person has it. The ids
+ * the editor makes count from id0, too short for an agent to be told less. */
 const launch = Effect.gen(function* () {
+  reseed(1);
   const quark = yield* startQuark(draw);
   const { id: board } = yield* quark.call(Boards.create, { title: "Launch plan" });
   const scene = yield* quark.follow(BoardScene.scene, { board });
@@ -444,6 +447,128 @@ it.effect("each change is said in one line by the names on the board", () =>
     expect(
       yield* quark.agent.describe(Things.erase, { board, things: [api, made.client as string] }),
     ).toBe("Remove 2 things and 2 arrows from Launch plan");
+  }),
+);
+
+it.effect("the start of an id stands for it in every call, unless it fits two things or none", () =>
+  Effect.gen(function* () {
+    const { quark, board, scene } = yield* launch;
+    yield* standIn(quark);
+    const { made } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [{ ref: "api", kind: "box", at: { x: 0, y: 0 } }],
+    });
+    // Things with ids as long as the editor makes them, two alike at their start.
+    const box = (yield* stored(scene))[made.api as string] as Stored;
+    const [one, two, far] = [
+      "Kp3x1aaaaaaaaaaaaaaaa",
+      "Kp3x2bbbbbbbbbbbbbbbb",
+      "Qw7zcccccccccccccccc",
+    ];
+    yield* quark.call(BoardScene.commit, {
+      board,
+      things: [one, two, far].map((id, index) =>
+        JSON.stringify({ ...box, id, x: 1000 * (index + 1) }),
+      ),
+    });
+    const read = (from?: string) =>
+      quark.agent.call(Things.outline, { board, ...(from ? { from } : {}) });
+    expect((yield* read()).split("\n").slice(2)).toEqual([
+      "Kp3x1 box at 1000,0 size 200x80",
+      "Kp3x2 box at 2000,0 size 200x80",
+      "Qw7z box at 3000,0 size 200x80",
+      `${box.id} box at 0,0 size 200x80`,
+    ]);
+    expect((yield* read("Qw7z")).split("\n").slice(0, 2)).toEqual([
+      'Board "Launch plan", from Qw7z:',
+      "Qw7z box at 3000,0 size 200x80",
+    ]);
+
+    // A ref of the call wins over the start of an id; a start goes where an id does.
+    const added = yield* quark.agent.call(Things.add, {
+      board,
+      things: [
+        { ref: "Kp3x2", kind: "box", at: { x: 0, y: 500 } },
+        { ref: "by", kind: "box", near: { of: "Qw7z", side: "right" } },
+      ],
+      arrows: [
+        { from: "Kp3x1", to: "Qw7zcc" },
+        { from: "Kp3x2", to: far as string },
+      ],
+      elements: [
+        { type: "text", text: "Far", containerId: "Qw7z" },
+        {
+          type: "arrow",
+          x: 0,
+          y: 0,
+          points: [
+            [0, 0],
+            [10, 0],
+          ],
+          startBinding: { elementId: "Kp3x1" },
+          endBinding: { elementId: "Qw7z" },
+        },
+      ],
+    });
+    let things = yield* stored(scene);
+    const ends = (id: string | undefined) => {
+      const { startBinding, endBinding } = things[id as string] as Line;
+      return [startBinding?.elementId, endBinding?.elementId];
+    };
+    expect(added.arrows.map(ends)).toEqual([
+      [one, far],
+      [added.made.Kp3x2, far],
+    ]);
+    expect(ends(added.elements[1])).toEqual([one, far]);
+    expect(labelOf(things, far as string)).toMatchObject({ text: "Far" });
+    expect(things[added.made.by as string]?.x).toBe(3000 + 200 + 60);
+
+    expect(yield* quark.agent.describe(Things.show, { board, things: ["Qw7z"] })).toBe("Show Far");
+    yield* quark.agent.call(Things.show, { board, things: ["Qw7z"] });
+    // The window is told the whole id.
+    expect((yield* scene.until(() => true)).shown.things).toEqual([far]);
+    const edit = { board, thing: "Kp3x1", text: "One", fill: "blue" };
+    expect(yield* quark.agent.describe(Things.edit, edit)).toBe(
+      "Write One on a box and colour it blue",
+    );
+    expect(yield* quark.agent.call(Things.edit, edit)).toBe(
+      'Kp3x1 box "One" at 1000,0 size 200x80 blue',
+    );
+    const move = { board, thing: "Kp3x2", near: { of: "Kp3x1", side: "below" as const } };
+    expect(yield* quark.agent.describe(Things.move, move)).toBe("Move a box");
+    expect(yield* quark.agent.call(Things.move, move)).toBe("Kp3x2 box at 1000,140 size 200x80");
+
+    // A start of two, of none, or too short a one is refused as an unknown id is.
+    for (const thing of ["Kp3x", "Kp3x3", "Qw7"]) {
+      const gone = { _tag: "THING_GONE", thing };
+      const arrows = [{ from: "Qw7z", to: thing }];
+      expect(yield* Effect.flip(read(thing))).toMatchObject(gone);
+      expect(
+        yield* Effect.flip(quark.agent.call(Things.look, { board, things: [thing] })),
+      ).toMatchObject(gone);
+      expect(yield* Effect.flip(quark.agent.call(Things.add, { board, arrows }))).toMatchObject(
+        gone,
+      );
+      expect(
+        yield* Effect.flip(quark.agent.call(Things.edit, { board, thing, text: "No" })),
+      ).toMatchObject(gone);
+      const erase = { board, things: [thing] };
+      expect(yield* quark.agent.describe(Things.erase, erase)).toBeUndefined();
+      expect(yield* Effect.flip(quark.agent.call(Things.erase, erase))).toMatchObject(gone);
+    }
+
+    expect(yield* quark.agent.describe(Things.erase, { board, things: ["Kp3x2"] })).toBe(
+      "Remove a box",
+    );
+    yield* quark.agent.call(Things.erase, { board, things: ["Kp3x2"] });
+    things = yield* stored(scene);
+    expect([one, two, far].map((id) => things[id as string]?.isDeleted)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    // With its like gone, a shorter start is enough.
+    expect(yield* read()).toContain('Kp3x box "One"');
   }),
 );
 
