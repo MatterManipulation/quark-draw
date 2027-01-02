@@ -79,3 +79,25 @@ it("what joins a resized frame goes above its highest thing, though that one the
   expect(after.byId.get("joins")?.frameId).toBe("f");
   expect(after.byId.get("leaves")?.frameId).toBeNull();
 });
+
+it("an arrow whose things lay on each other joins them again once they part", () => {
+  const made = Result.getOrThrow(
+    adding(
+      boardIn(),
+      {
+        things: [
+          { ref: "a", kind: "box", at: { x: 0, y: 0 } },
+          { ref: "b", kind: "box", at: { x: 0, y: 160 } },
+        ],
+        arrows: [{ from: "a", to: "b" }],
+      },
+      env,
+    ),
+  );
+  const { a, b } = made.answer.made as { a: string; b: string };
+  const on = Result.getOrThrow(moving(made.after, { thing: a, at: { x: 0, y: 160 } }, env)).after;
+  const { after } = Result.getOrThrow(moving(on, { thing: b, at: { x: 0, y: 320 } }, env));
+  const arrow = after.byId.get(made.answer.arrows[0] as string);
+  expect(arrow?.y).toBeGreaterThan(240);
+  expect(arrow?.height).toBeGreaterThan(40);
+});
