@@ -28,6 +28,8 @@ import {
   measuring,
   type Placing,
   regionOf,
+  shortOf,
+  thingOn,
 } from "./making.js";
 import { lineOf, nameOf, OUTLINE_BYTES, outline } from "./outline.js";
 import type { PageAsks } from "./page.js";
@@ -155,12 +157,16 @@ export const thingsOf = (
     }),
     show: Effect.fn(function* ({ board, things: ids }) {
       const { title, board: things } = yield* read(board);
-      for (const id of ids ?? [])
-        if (!thingOf(things, id)) return yield* new ThingGone({ thing: id });
+      const named: string[] = [];
+      for (const id of ids ?? []) {
+        const thing = thingOn(things, id);
+        if (!thing) return yield* new ThingGone({ thing: id });
+        named.push(thing.id);
+      }
       const scene = open.get(board);
       if (!scene) return yield* new BoardNotOpen();
       yield* scene.state.change((draft) => {
-        draft.shown = { things: [...(ids ?? [])], asks: draft.shown.asks + 1 };
+        draft.shown = { things: named, asks: draft.shown.asks + 1 };
       });
       return ids
         ? `The window of ${title} went to ${counted(ids.length, THINGS)}.`
@@ -176,7 +182,13 @@ export const thingsOf = (
       const change = yield* measured((env) =>
         adding(before, { things: placing, arrows, elements }, env),
       );
-      return yield* commit(board, change);
+      const answer = yield* commit(board, change);
+      const short = (id: string) => shortOf(change.after, id);
+      return {
+        made: Object.fromEntries(Object.entries(answer.made).map(([ref, id]) => [ref, short(id)])),
+        arrows: answer.arrows.map(short),
+        elements: answer.elements.map(short),
+      };
     }),
     edit: Effect.fn(function* ({ board, changes }) {
       const { board: before } = yield* read(board);
@@ -202,7 +214,7 @@ export const thingsOf = (
       ),
     edit: ({ board, changes }) =>
       Effect.map(read(board), ({ title, board: things }) => {
-        const named = new Set(changes.map(({ thing }) => thingOf(things, thing)));
+        const named = new Set(changes.map(({ thing }) => thingOn(things, thing)));
         const [one] = named;
         const [change] = changes;
         if (named.has(undefined) || !one || !change) return undefined;
@@ -213,7 +225,7 @@ export const thingsOf = (
     show: ({ board, things: ids }) =>
       Effect.map(read(board), ({ title, board: things }) => {
         if (!ids) return said(["Show all of ", ""], title);
-        const named = ids.map((id) => thingOf(things, id));
+        const named = ids.map((id) => thingOn(things, id));
         const [one] = named;
         if (named.some((each) => !each) || !one) return undefined;
         return named.length === 1
@@ -271,12 +283,6 @@ const changeLine = (change: OneChange, name: string) => {
     return callLine`Restyle the words on ${name}`;
   if (at || near) return callLine`Move ${name}`;
   return size ? callLine`Resize ${name}` : callLine`Turn ${name}`;
-};
-
-/** The thing an id names, a label standing for what it labels. */
-const thingOf = (board: Board, id: string): ExcalidrawElement | undefined => {
-  const found = board.byId.get(id);
-  return found?.type === "text" && found.containerId ? board.byId.get(found.containerId) : found;
 };
 
 /** `callLine` over words made as it runs: `parts` around the names, as a
@@ -356,7 +362,7 @@ const addLine = (
   for (const _ of arrows) count("arrow");
   const [write] = writes;
   if (!counts.size && writes.length === 1 && write) {
-    const there = thingOf(board, write.containerId as string);
+    const there = thingOn(board, write.containerId as string);
     const words = typeof write.text === "string" ? write.text.trim() : "";
     return there && words ? callLine`Write ${words} on ${nameOf(there, board)}` : undefined;
   }

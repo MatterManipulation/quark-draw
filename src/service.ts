@@ -406,7 +406,7 @@ export const Things = defineService("things", {
     tool: {
       title: "Read a board",
       description:
-        "The board as text: its name, what the person selected, a line per thing (id, kind, text, place, size, frame) and per arrow. Read it before changing a board.",
+        "The board as text: its name, what the person selected, a line per thing (id, kind, text, place, size, colour, frame) and per arrow. Read it before changing a board.",
       read: true,
     },
   },
