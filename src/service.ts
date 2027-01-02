@@ -7,8 +7,24 @@ import * as Schema from "effect/Schema";
 import { FULL } from "../ui/live-items.js";
 
 export class BoardGone extends CodedError<BoardGone>()("BOARD_GONE", {
-  message: "This board was deleted.",
-  agentGuidance: "List the boards again: this one no longer exists.",
+  /** The id or title asked for, when no board has it. */
+  fields: { board: Schema.optionalKey(Schema.String) },
+  message: ({ board }) =>
+    board === undefined ? "This board was deleted." : "No board has that id or title.",
+  agentGuidance: "List the boards for the ones there are.",
+}) {}
+
+export class BoardAmbiguous extends CodedError<BoardAmbiguous>()("BOARD_AMBIGUOUS", {
+  /** Each board of that title, newest first: `at` is when it last changed. */
+  fields: { boards: Schema.Array(Schema.Struct({ id: Schema.String, at: Schema.String })) },
+  message: ({ boards }) => `${boards.length} boards have that title.`,
+  agentGuidance: "Call again with the `id` of the one meant; `at` is when each last changed.",
+}) {}
+
+export class OneBoardNeeded extends CodedError<OneBoardNeeded>()("ONE_BOARD_NEEDED", {
+  message: "Give either a board to draw on or the title of a new one.",
+  agentGuidance:
+    "Nothing was written. Call again with `board` (a board's id or title) or `title` (makes a new board), not both.",
 }) {}
 
 export class BoardNotOpen extends CodedError<BoardNotOpen>()("BOARD_NOT_OPEN", {
@@ -46,13 +62,14 @@ export class ThingGone extends CodedError<ThingGone>()("THING_GONE", {
 }) {}
 
 export class TakesNoText extends CodedError<TakesNoText>()("TAKES_NO_TEXT", {
+  fields: { thing: Schema.String },
   message: "That takes no text.",
   agentGuidance:
     "Pen strokes, lines, pictures and live items hold no text: add a text beside it instead. A size or alignment needs words on the thing, and a frame's name has neither.",
 }) {}
 
 export class TakesNoColor extends CodedError<TakesNoColor>()("TAKES_NO_COLOR", {
-  fields: { part: Schema.Literals(["stroke", "fill"]) },
+  fields: { thing: Schema.String, part: Schema.Literals(["stroke", "fill"]) },
   message: ({ part }) => (part === "fill" ? "That has no fill." : "That has no stroke."),
   agentGuidance:
     "Texts, arrows and frames have no fill, frames no stroke, and live items neither (their owner draws them): a text's colour is its `stroke`.",
@@ -66,6 +83,7 @@ export class LiveItemsFull extends CodedError<LiveItemsFull>()("LIVE_ITEMS_FULL"
 }) {}
 
 export class DoesNotTurn extends CodedError<DoesNotTurn>()("DOES_NOT_TURN", {
+  fields: { thing: Schema.String },
   message: "That doesn't turn.",
   agentGuidance: "Frames, live items and elbow arrows stay upright: turn what is in it instead.",
 }) {}
@@ -100,6 +118,10 @@ export class PageUnanswered extends CodedError<PageUnanswered>()("PAGE_UNANSWERE
 
 /** A board's own id, made by the backend. */
 export const BoardId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/));
+/** A board as an agent names it, which the boards look up (`boards.ts`). */
+const BoardRef = Schema.String.check(Schema.isMinLength(1), Schema.isMaxCodePoints(256)).annotate({
+  description: "Its id or title.",
+});
 /** What a person or an agent may call a board. */
 export const Title = Schema.String.check(
   Schema.isPattern(/\S/),
@@ -156,15 +178,11 @@ export const Boards = defineService("boards", {
     input: { title: Schema.optionalKey(Title) },
     output: Board,
     errors: [StoreFailed],
-    tool: {
-      title: "New board",
-      description: "Makes an empty board, named `title` if given, and answers with it.",
-    },
   },
   rename: {
-    input: { board: BoardId, title: Title },
+    input: { board: BoardRef, title: Title },
     output: Schema.String,
-    errors: [BoardGone, StoreFailed],
+    errors: [BoardGone, BoardAmbiguous, StoreFailed],
     tool: {
       title: "Rename a board",
       description: "Names board `board` `title`.",
@@ -172,9 +190,9 @@ export const Boards = defineService("boards", {
     },
   },
   remove: {
-    input: { board: BoardId },
+    input: { board: BoardRef },
     output: Schema.String,
-    errors: [BoardGone, BoardChanged, StoreFailed],
+    errors: [BoardGone, BoardAmbiguous, BoardChanged, StoreFailed],
     tool: {
       title: "Delete a board",
       description: "Deletes board `board` and everything on it, once the person approves.",
@@ -208,8 +226,9 @@ export const BoardScene = defineService("board", {
   },
 });
 
-/** The most one call adds or removes, and the most text one thing takes. */
+/** The most one call adds, changes or removes, and the most text one thing takes. */
 export const ADD_MOST = 200;
+export const CHANGE_MOST = 200;
 export const ERASE_MOST = 200;
 export const TEXT_MOST = 10_000;
 /** How far from the origin a thing may be placed, and how large it may be. */
@@ -238,9 +257,11 @@ const At = Schema.Struct({
 export type At = typeof At.Type;
 const Size = Schema.Struct({ w: Length, h: Length });
 export const SIDES = ["right", "left", "above", "below"] as const;
-const Near = Schema.Struct({ of: ThingRef, side: Schema.Literals(SIDES) }).annotate({
-  description: "Beside that thing, in the first free place on that side.",
-});
+const near = (of: typeof ThingId) =>
+  Schema.Struct({ of, side: Schema.Literals(SIDES) }).annotate({
+    description: "Beside that thing, in the first free place on that side.",
+  });
+const Near = near(ThingRef);
 export const KINDS = ["box", "ellipse", "diamond", "note", "text", "frame"] as const;
 export type Kind = (typeof KINDS)[number];
 /** The editor's palette by name (its shades for fills and inks), or any colour
@@ -342,33 +363,69 @@ const Angle = Schema.Finite.annotate({
     "The turn it ends at, absolute, not added to its turn now: radians clockwise around its centre; 0 is upright.",
 });
 
+/** What `edit` does to one thing: its look and words, then its place. */
+export const OneChange = Schema.Struct({
+  thing: ThingId,
+  text: Schema.optionalKey(Words).annotate({
+    description:
+      'Its new words. "" takes them away (a label goes, a text is removed); left out, they stay.',
+  }),
+  stroke: Schema.optionalKey(Color).annotate({
+    description: "Its outline and label, or a text's, line's or arrow's colour; as `fill` takes.",
+  }),
+  fill: Schema.optionalKey(Color).annotate({
+    description: `A shape's or note's fill: ${COLOR_WORDS}.`,
+  }),
+  fontSize: Schema.optionalKey(FontSize),
+  textAlign: Schema.optionalKey(TextAlign),
+  at: Schema.optionalKey(At),
+  near: Schema.optionalKey(near(ThingId)),
+  size: Schema.optionalKey(Size),
+  angle: Schema.optionalKey(Angle),
+}).check(
+  Schema.makeFilter(
+    (change) =>
+      Object.keys(change).length > 1 ||
+      "Say what to change about this thing: its text, colour, place, size or turn.",
+  ),
+);
+export type OneChange = typeof OneChange.Type;
+export const Changes = Schema.Array(OneChange)
+  .check(
+    Schema.isMinLength(1, { message: "Give at least one change." }),
+    Schema.isMaxLength(CHANGE_MOST),
+  )
+  .annotate({
+    description: "An arrow moved, resized or turned on its own lets go of what it joined.",
+  });
+
 /** What agents read and draw on a board with, as a person does in its window. */
 export const Things = defineService("things", {
   outline: {
     input: {
-      board: BoardId,
+      board: BoardRef,
       from: Schema.optionalKey(ThingId).annotate({
         description: "Go on from this id, as a long outline's last line says.",
       }),
     },
     output: Schema.String,
-    errors: [BoardGone, ThingGone],
+    errors: [BoardGone, BoardAmbiguous, ThingGone],
     tool: {
       title: "Read a board",
       description:
-        "The board as text: its name, what the person selected, a line per thing (id, kind, text, place, size, frame) and per arrow. Read it before changing a board.",
+        "The board as text: its name, what the person selected, a line per thing (id, kind, text, place, size, colour, frame) and per arrow. Read it before changing a board.",
       read: true,
     },
   },
   look: {
     input: {
-      board: BoardId,
+      board: BoardRef,
       things: Schema.optionalKey(
         Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
       ).annotate({ description: "Ids to look around; the whole board without." }),
     },
     output: Schema.String,
-    errors: [BoardGone, ThingGone, PageUnanswered],
+    errors: [BoardGone, BoardAmbiguous, ThingGone, PageUnanswered],
     tool: {
       title: "Look at a board",
       description:
@@ -378,13 +435,13 @@ export const Things = defineService("things", {
   },
   show: {
     input: {
-      board: BoardId,
+      board: BoardRef,
       things: Schema.optionalKey(
         Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
       ).annotate({ description: "Ids to bring into view; the whole board without." }),
     },
     output: Schema.String,
-    errors: [BoardGone, ThingGone, BoardNotOpen],
+    errors: [BoardGone, BoardAmbiguous, ThingGone, BoardNotOpen],
     tool: {
       title: "Show things to the person",
       description:
@@ -396,7 +453,10 @@ export const Things = defineService("things", {
   },
   add: {
     input: {
-      board: BoardId,
+      board: Schema.optionalKey(BoardRef),
+      title: Schema.optionalKey(Title).annotate({
+        description: "Instead of `board`: makes a board of this title and draws on it.",
+      }),
       things: Schema.optionalKey(
         Schema.Array(NewThing).check(
           Schema.isMaxLength(ADD_MOST),
@@ -418,12 +478,16 @@ export const Things = defineService("things", {
       elements: Schema.optionalKey(Schema.Array(RawElement).check(Schema.isMaxLength(ADD_MOST))),
     },
     output: Schema.Struct({
+      /** The new board's id, when `title` made one. */
+      board: Schema.optionalKey(BoardId),
       made: Schema.Record(Schema.String, Schema.String),
       arrows: Schema.Array(Schema.String),
       elements: Schema.Array(Schema.String),
     }),
     errors: [
       BoardGone,
+      BoardAmbiguous,
+      OneBoardNeeded,
       ThingGone,
       ElementMalformed,
       ThingChanged,
@@ -436,60 +500,22 @@ export const Things = defineService("things", {
     tool: {
       title: "Draw on a board",
       description:
-        "Adds things (live items too) and arrows between them or what is there, and `elements` (lines, pen strokes, any style); answers new ids by `ref`. Give `at` for an exact place, `near` to go beside a thing, or neither for free space.",
+        "Adds things, live items, arrows and `elements` (lines, pen strokes, any style) to `board`, or to a new one called `title`; answers new ids by `ref`. Give `at` for an exact place, `near` to go beside a thing, or neither for free space.",
       describes: true,
     },
   },
   edit: {
     input: {
-      board: BoardId,
-      thing: ThingId,
-      text: Schema.optionalKey(Words).annotate({
-        description:
-          'Its new words. "" takes them away (a label goes, a text is removed); left out, they stay.',
-      }),
-      stroke: Schema.optionalKey(Color).annotate({
-        description:
-          "Its outline and label, or a text's, line's or arrow's colour; as `fill` takes.",
-      }),
-      fill: Schema.optionalKey(Color).annotate({
-        description: `A shape's or note's fill: ${COLOR_WORDS}.`,
-      }),
-      fontSize: Schema.optionalKey(FontSize),
-      textAlign: Schema.optionalKey(TextAlign),
+      board: BoardRef,
+      changes: Changes,
     },
     output: Schema.String,
     errors: [
       BoardGone,
+      BoardAmbiguous,
       ThingGone,
       TakesNoText,
       TakesNoColor,
-      ThingChanged,
-      ThingTooLarge,
-      PageUnanswered,
-      BoardFull,
-      StoreFailed,
-    ],
-    tool: {
-      title: "Change a thing",
-      description:
-        "Replaces `thing`'s text (a label, note, text or frame's name; its shape grows to fit), sizes or aligns its words, or recolours it. Answers its outline line, or says it was removed.",
-      describes: true,
-    },
-  },
-  move: {
-    input: {
-      board: BoardId,
-      thing: ThingId,
-      at: Schema.optionalKey(At),
-      near: Schema.optionalKey(Near),
-      size: Schema.optionalKey(Size),
-      angle: Schema.optionalKey(Angle),
-    },
-    output: Schema.String,
-    errors: [
-      BoardGone,
-      ThingGone,
       DoesNotTurn,
       ThingChanged,
       ThingTooLarge,
@@ -498,19 +524,27 @@ export const Things = defineService("things", {
       StoreFailed,
     ],
     tool: {
-      title: "Move a thing",
+      title: "Change things",
       description:
-        "Moves `thing` to `at` or beside another (`near`), resizes or turns it; its label, arrows and a frame's things follow. An arrow moved, resized or turned on its own lets go of what it joined. Answers its outline line.",
+        "Changes things' words, colour, place, size or turn, in order, all or none; shapes grow to fit, and labels, arrows and a frame's things follow. Answers each one's outline line, or says it was removed.",
       describes: true,
     },
   },
   erase: {
     input: {
-      board: BoardId,
+      board: BoardRef,
       things: Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
     },
     output: Schema.String,
-    errors: [BoardGone, ThingGone, ThingChanged, ThingTooLarge, BoardFull, StoreFailed],
+    errors: [
+      BoardGone,
+      BoardAmbiguous,
+      ThingGone,
+      ThingChanged,
+      ThingTooLarge,
+      BoardFull,
+      StoreFailed,
+    ],
     tool: {
       title: "Remove things",
       description:

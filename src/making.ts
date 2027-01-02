@@ -5,6 +5,7 @@
 // made again once it is (`./tools.ts`). Nothing here reads or writes the store.
 import {
   COLOR_PALETTE,
+  colorToHex,
   DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX,
   DEFAULT_ELEMENT_STROKE_COLOR_INDEX,
   DEFAULT_STICKY_NOTE_SIZE,
@@ -80,8 +81,9 @@ import * as Result from "effect/Result";
 import * as LiveItems from "../ui/live-items.js";
 import { tileFor } from "../ui/live-tile.js";
 import { type Drawing, drawingOf, roundnessOf } from "./elements.js";
-import type { At, Kind, NewArrow, NewItem, NewShape, RawElement } from "./service.js";
+import type { At, Kind, NewArrow, NewItem, NewShape, OneChange, RawElement } from "./service.js";
 import {
+  COLORS,
   DoesNotTurn,
   ElementMalformed,
   LiveItemsFull,
@@ -124,18 +126,31 @@ const TYPES = {
 export interface Board {
   readonly elements: readonly OrderedExcalidrawElement[];
   readonly byId: Map<string, OrderedExcalidrawElement>;
+  /** Its things' ids sorted, so those with the same start are neighbours. The
+   * deleted ones' too: an id told before its thing went never comes to stand
+   * for another. */
+  readonly ids: readonly string[];
   readonly deleted: readonly OrderedExcalidrawElement[];
 }
+
+/** A board of `elements`, in that order, and what was `deleted` from it. */
+const boardWith = (
+  elements: readonly OrderedExcalidrawElement[],
+  deleted: readonly OrderedExcalidrawElement[],
+): Board => ({
+  elements,
+  byId: new Map(elements.map((element) => [element.id, element])),
+  ids: [...new Set([...elements, ...deleted].map(({ id }) => id))].sort(),
+  deleted,
+});
 
 /** The board from its stored texts: each the editor's JSON of one thing. */
 export const boardOf = (texts: Readonly<Record<string, string>>): Board => {
   const all = Object.values(texts).map((text) => JSON.parse(text) as OrderedExcalidrawElement);
-  const elements = all.filter((element) => !element.isDeleted).sort(byIndex);
-  return {
-    elements,
-    byId: new Map(elements.map((element) => [element.id, element])),
-    deleted: all.filter((element) => element.isDeleted),
-  };
+  return boardWith(
+    all.filter((element) => !element.isDeleted).sort(byIndex),
+    all.filter((element) => element.isDeleted),
+  );
 };
 
 /** The board's order: by fractional index, then id, as the editor sorts a
@@ -145,6 +160,47 @@ const byIndex = (a: OrderedExcalidrawElement, b: OrderedExcalidrawElement) => {
   const right = b.index ?? "";
   if (left !== right) return left < right ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+};
+
+/** The fewest characters of an id's start that stand for it. */
+const START_LEAST = 4;
+
+/** Where `start` is, or would go, among the board's sorted ids. */
+const placeOf = ({ ids }: Board, start: string) => {
+  let low = 0;
+  let high = ids.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((ids[middle] as string) < start) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+};
+
+/** How many characters two ids start with alike. */
+const alike = (a: string, b = "") => {
+  let count = 0;
+  while (count < a.length && a[count] === b[count]) count++;
+  return count;
+};
+
+/** An id as agents are told it: its shortest start that no other id has or had
+ * on the board, or all of it where another goes on from it. */
+export const shortOf = (board: Board, id: string) => {
+  const at = placeOf(board, id);
+  if (board.ids[at] !== id) return id;
+  const shared = Math.max(alike(id, board.ids[at - 1]), alike(id, board.ids[at + 1]));
+  return id.slice(0, Math.max(START_LEAST, shared + 1));
+};
+
+/** The thing an agent's id names: a whole id, or a start of only one. A label
+ * stands for the thing it labels. */
+export const thingOn = (board: Board, given: string): Element | undefined => {
+  const at = placeOf(board, given);
+  const [first, next] = [board.ids[at], board.ids[at + 1]];
+  const only = given.length >= START_LEAST && first?.startsWith(given) && !next?.startsWith(given);
+  const found = board.byId.get(only ? (first as string) : given);
+  return found && isBoundToContainer(found) ? board.byId.get(found.containerId) : found;
 };
 
 /** A font string's size and family: "20px Excalifont, …" is 20 and "Excalifont, …". */
@@ -265,12 +321,10 @@ const changeOf = <A>(
   // Not the scene's list of things not deleted: it is kept from when the
   // scene was made, and still holds what the change deleted.
   const all = scene.getElementsIncludingDeleted() as readonly OrderedExcalidrawElement[];
-  const elements = all.filter((element) => !element.isDeleted);
-  const after = {
-    elements,
-    byId: new Map(elements.map((element) => [element.id, element])),
-    deleted: all.filter((element) => element.isDeleted),
-  };
+  const after = boardWith(
+    all.filter((element) => !element.isDeleted),
+    [...board.deleted, ...all.filter((element) => element.isDeleted)],
+  );
   return { after, things, read, answer };
 };
 
@@ -296,21 +350,30 @@ const boxOf = (element: ExcalidrawElement): Box => ({
 const overlaps = (a: Box, b: Box, gap: number) =>
   a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
-/** What of `elements` a placed thing must stay clear of: not labels or
- * arrows, which go around them, nor frames, which hold things. */
-const obstacles = (elements: readonly Element[], apart: ReadonlySet<string>, looked: Looked) =>
+/** What a placed thing may have to stay clear of. A frame holds things, so
+ * only another frame, or what goes to free space, stays clear of one. */
+interface Obstacle extends Box {
+  readonly frame: boolean;
+}
+/** The obstacles among `elements`: not labels or arrows, which go around them. */
+const obstacles = (
+  elements: readonly Element[],
+  apart: ReadonlySet<string>,
+  looked: Looked,
+): Obstacle[] =>
   elements
     .filter(
       (element) =>
-        !apart.has(element.id) &&
-        !isBoundToContainer(element) &&
-        !isLinearElement(element) &&
-        !isFrameLikeElement(element),
+        !apart.has(element.id) && !isBoundToContainer(element) && !isLinearElement(element),
     )
     .map((element) => {
       looked.add(element.id);
-      return boxOf(element);
+      return { ...boxOf(element), frame: isFrameLikeElement(element) };
     });
+
+/** What `thing` stays clear of beside another: a frame only if it is one. */
+const clearBeside = (thing: Element, all: readonly Obstacle[]) =>
+  isFrameLikeElement(thing) ? all : all.filter(({ frame }) => !frame);
 
 /** Where `size` goes on `side` of `of`: beside it, centred on it, then on
  * along that side to the first place clear of everything else. */
@@ -363,6 +426,18 @@ const paletteColor = (color: string, shade: number) => {
 };
 const fillOf = (color: string) => paletteColor(color, DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX);
 const inkOf = (color: string) => paletteColor(color, DEFAULT_ELEMENT_STROKE_COLOR_INDEX);
+
+/** A stored colour as agents are told it: the palette's name `shadeOf` gives
+ * it for, else its hex; nothing for what is no colour. */
+const colorNames = (shadeOf: (name: string) => string) => {
+  const names = new Map(COLORS.map((name) => [colorToHex(shadeOf(name)), name]));
+  return (color: string) => {
+    const hex = colorToHex(color);
+    return names.get(hex) ?? hex;
+  };
+};
+export const fillNameOf = colorNames(fillOf);
+export const inkNameOf = colorNames(inkOf);
 
 /** A label on `container`, as the editor binds one: centred unless aligned
  * otherwise, in its ink. The caller puts it into the scene. */
@@ -563,11 +638,17 @@ const follow = (scene: Scene, moved: readonly Element[], env: RenderEnvironment)
       });
 };
 
-/** The thing a `ref` of this call or an id on the board stands for: a label
- * stands for the thing it labels, as `add` answers a label's id too. */
-const lookup = (made: ReadonlyMap<string, Element>, scene: Scene, ref: string) => {
+/** The thing in `scene` that a `ref` of this call (`made`) or an id on the
+ * board stands for: a label stands for the thing it labels, as `add` answers
+ * a label's id too. */
+const lookup = (
+  board: Board,
+  scene: Scene,
+  ref: string,
+  made: ReadonlyMap<string, Element> = new Map(),
+) => {
   const map = scene.getNonDeletedElementsMap();
-  const found = made.get(ref) ?? map.get(ref);
+  const found = made.get(ref) ?? map.get(thingOn(board, ref)?.id ?? ref);
   const thing = found && isBoundToContainer(found) ? map.get(found.containerId) : found;
   return thing ? Result.succeed(thing as Element) : Result.fail(new ThingGone({ thing: ref }));
 };
@@ -647,6 +728,7 @@ export const adding = (
   const made = new Map<string, Element>();
   const placed = new Set<string>();
   const looked: Looked = new Set();
+  const find = (ref: string) => lookup(board, scene, ref, made);
   // Each raw element checked and completed by the editor's code first.
   const drawings: { drawing: Drawing; where: string }[] = [];
   for (const [index, raw] of (input.elements ?? []).entries()) {
@@ -666,7 +748,7 @@ export const adding = (
     ...specs.map(({ ref }) => ref),
     ...drawings.flatMap(({ drawing: { ref } }) => (ref === undefined ? [] : [ref])),
   ];
-  const known = (name: string) => refs.includes(name) || board.byId.has(name);
+  const known = (name: string) => refs.includes(name) || thingOn(board, name) !== undefined;
   // Everything named must be there before anything is made.
   for (const spec of specs)
     if (spec.near && !known(spec.near.of))
@@ -737,14 +819,14 @@ export const adding = (
     const spec = pending.splice(Math.max(ready, 0), 1)[0] as Placing;
     const thing = made.get(spec.ref) as Element;
     const near = ready < 0 ? undefined : spec.near;
-    const of = near && (made.get(near.of) ?? scene.getNonDeletedElementsMap().get(near.of));
+    const of = near && Result.getOrUndefined(find(near.of));
     const clear = () => [...still, ...obstacles(fresh, waiting, looked)];
     const size = { w: thing.width, h: thing.height };
     if (!spec.at && of) looked.add(of.id);
     const at = spec.at
       ? cornerOf(scene, thing, spec.at)
       : near && of
-        ? beside(boxOf(of), near.side, size, clear())
+        ? beside(boxOf(of), near.side, size, clearBeside(thing, clear()))
         : freeSpot(clear());
     shift(scene, thing, at.x - thing.x, at.y - thing.y);
     placed.add(spec.ref);
@@ -758,11 +840,11 @@ export const adding = (
     element: drawn[index] as Element,
   }));
   const intoArrow = ({ drawing }: (typeof bound)[number]) => {
-    const container = drawing.container && lookup(made, scene, drawing.container);
+    const container = drawing.container && find(drawing.container);
     return !!container && Result.isSuccess(container) && isArrowElement(container.success);
   };
   for (const each of bound.filter((each) => !intoArrow(each))) {
-    const done = drawText(each, made, scene, env);
+    const done = drawText(each, find, scene, env);
     if (Result.isFailure(done)) return Result.fail(done.failure);
   }
   for (const { drawing, where, element } of bound)
@@ -771,7 +853,7 @@ export const adding = (
       ["end", drawing.end],
     ] as const) {
       if (to === undefined) continue;
-      const found = lookup(made, scene, to);
+      const found = find(to);
       if (Result.isFailure(found)) return Result.fail(found.failure);
       const thing = found.success;
       looked.add(thing.id);
@@ -793,14 +875,14 @@ export const adding = (
       );
     }
   for (const each of bound.filter(intoArrow)) {
-    const done = drawText(each, made, scene, env);
+    const done = drawText(each, find, scene, env);
     if (Result.isFailure(done)) return Result.fail(done.failure);
   }
   const joined: { line: ReturnType<typeof arrowBetween>; from: Element; to: Element }[] = [];
   for (const [index, arrow] of (input.arrows ?? []).entries()) {
-    const from = lookup(made, scene, arrow.from);
+    const from = find(arrow.from);
     if (Result.isFailure(from)) return Result.fail(from.failure);
-    const to = lookup(made, scene, arrow.to);
+    const to = find(arrow.to);
     if (Result.isFailure(to)) return Result.fail(to.failure);
     for (const end of [from.success, to.success])
       if (!isBindableElement(end))
@@ -845,12 +927,12 @@ export const adding = (
  * otherwise. */
 const drawText = (
   { drawing, where, element }: { drawing: Drawing; where: string; element: Element },
-  made: ReadonlyMap<string, Element>,
+  find: (ref: string) => Result.Result<Element, ThingGone>,
   scene: Scene,
   env: RenderEnvironment,
 ): Result.Result<void, ThingGone | ElementMalformed> => {
   if (!isTextElement(element) || drawing.container === undefined) return Result.void;
-  const found = lookup(made, scene, drawing.container);
+  const found = find(drawing.container);
   if (Result.isFailure(found)) return Result.fail(found.failure);
   const container = found.success;
   const malformed = (problem: string) =>
@@ -890,14 +972,6 @@ const drawText = (
   return Result.void;
 };
 
-/** The thing an id names: a label stands for the thing it labels. */
-const resolve = (scene: Scene, id: string) => {
-  const map = scene.getNonDeletedElementsMap();
-  const found = map.get(id);
-  const thing = found && isBoundToContainer(found) ? map.get(found.containerId) : found;
-  return thing ? Result.succeed(thing as Element) : Result.fail(new ThingGone({ thing: id }));
-};
-
 /** A thing recoloured as the editor's stroke and background pickers do: a
  * stroke colours its label too, a note keeps its own rules for both, and a
  * line given a fill closes into a shape where it can. */
@@ -909,9 +983,9 @@ const recolour = (
   // A live item's owner draws it: its tile takes no colour.
   const live = isLiveEmbed(thing);
   if (input.fill !== undefined && (live || !hasBackground(thing.type)))
-    return Result.fail(new TakesNoColor({ part: "fill" }));
+    return Result.fail(new TakesNoColor({ thing: thing.id, part: "fill" }));
   if (input.stroke !== undefined && (live || !hasStrokeColor(thing.type)))
-    return Result.fail(new TakesNoColor({ part: "stroke" }));
+    return Result.fail(new TakesNoColor({ thing: thing.id, part: "stroke" }));
   const map = scene.getNonDeletedElementsMap();
   if (input.fill !== undefined) {
     const color = fillOf(input.fill);
@@ -950,7 +1024,7 @@ const restyle = (
   const text = container
     ? !isFrameLikeElement(container) && getBoundTextElement(container, map)
     : (thing as ExcalidrawTextElement);
-  if (!text || text.isDeleted) return Result.fail(new TakesNoText());
+  if (!text || text.isDeleted) return Result.fail(new TakesNoText({ thing: thing.id }));
   const was = { ...text };
   scene.mutateElement(text, {
     ...(style.fontSize === undefined ? {} : getBaseFontSizeUpdate(text, style.fontSize, map)),
@@ -977,36 +1051,56 @@ const restyle = (
   return Result.void;
 };
 
-/** `edit`: the thing's text replaced, measured and wrapped as typed; its shape
- * grows to fit and its arrows follow. An empty text takes a label off, and
- * takes a text away, as the editor does. A size or alignment given sets its
- * words', and a colour given recolours it. Answers the thing's id. */
-export const editing = (
+/** `edit`: each change made in the order given on one copy of the board, so a
+ * later one sees what an earlier one did: a thing's colour, words and their
+ * style, then its size, place and turn. The first that can't be made refuses
+ * them all. Answers each change's thing, by its id. */
+export const changing = (
   board: Board,
-  input: Style & {
-    readonly thing: string;
-    readonly text?: string | undefined;
-    readonly stroke?: string | undefined;
-    readonly fill?: string | undefined;
-  },
+  changes: readonly OneChange[],
   env: RenderEnvironment,
-): Result.Result<Change<string>, ThingGone | TakesNoText | TakesNoColor> => {
+): Result.Result<Change<string[]>, ThingGone | TakesNoText | TakesNoColor | DoesNotTurn> => {
   const scene = sceneOf(board);
-  const found = resolve(scene, input.thing);
-  if (Result.isFailure(found)) return Result.fail(found.failure);
-  const thing = found.success;
+  const looked: Looked = new Set();
+  const changed: string[] = [];
+  for (const change of changes) {
+    const found = lookup(board, scene, change.thing);
+    if (Result.isFailure(found)) return Result.fail(found.failure);
+    const thing = found.success;
+    const edited = editing(scene, thing, change, env);
+    if (Result.isFailure(edited)) return Result.fail(edited.failure);
+    const moved = moving(board, scene, thing, change, looked, env);
+    if (Result.isFailure(moved)) return Result.fail(moved.failure);
+    changed.push(thing.id);
+  }
+  return Result.succeed(changeOf(board, scene, changed, looked));
+};
+
+/** The thing's text replaced, measured and wrapped as typed; its shape grows
+ * to fit and its arrows follow. An empty text takes a label off, and takes a
+ * text away, as the editor does. A size or alignment given sets its words',
+ * and a colour given recolours it. */
+const editing = (
+  scene: Scene,
+  thing: Element,
+  input: OneChange,
+  env: RenderEnvironment,
+): Result.Result<void, TakesNoText | TakesNoColor> => {
   const coloured = recolour(scene, thing, input);
-  if (Result.isFailure(coloured)) return Result.fail(coloured.failure);
+  if (Result.isFailure(coloured)) return coloured;
   if (input.text !== undefined) {
     const written = write(scene, thing, input.text, env);
-    if (Result.isFailure(written)) return Result.fail(written.failure);
+    if (Result.isFailure(written)) return written;
   }
-  if (input.fontSize !== undefined || input.textAlign !== undefined) {
-    const styled = restyle(scene, thing, input, env);
-    if (Result.isFailure(styled)) return Result.fail(styled.failure);
-  }
-  return Result.succeed(changeOf(board, scene, thing.id));
+  return input.fontSize === undefined && input.textAlign === undefined
+    ? Result.void
+    : restyle(scene, thing, input, env);
 };
+
+/** Takes what was just deleted out of the scene's lists of things not
+ * deleted, which are made only when its things are replaced. */
+const settle = (scene: Scene) =>
+  scene.replaceAllElements(scene.getElementsIncludingDeleted(), { skipValidation: true });
 
 /** `thing`'s words replaced by `words`, as `edit` takes them. */
 const write = (
@@ -1025,6 +1119,7 @@ const write = (
         scene.getElementsIncludingDeleted().filter((element) => !element.isDeleted),
         [thing],
       );
+      settle(scene);
     } else {
       scene.mutateElement(thing, { text, originalText: text });
       redrawTextBoundingBox(thing, null, scene, env);
@@ -1037,7 +1132,7 @@ const write = (
     (isLinearElement(thing) && !isArrowElement(thing)) ||
     isIframeLikeElement(thing)
   )
-    return Result.fail(new TakesNoText());
+    return Result.fail(new TakesNoText({ thing: thing.id }));
   else {
     const map = scene.getNonDeletedElementsMap();
     const old = getBoundTextElement(thing, map);
@@ -1047,6 +1142,7 @@ const write = (
         scene.mutateElement(thing, {
           boundElements: (thing.boundElements ?? []).filter(({ id }) => id !== old.id),
         });
+        settle(scene);
       }
     } else if (old) {
       scene.mutateElement(old, { text, originalText: text });
@@ -1065,32 +1161,28 @@ const write = (
   return Result.void;
 };
 
-/** `move`: the thing resized, placed at `at` or beside another, then turned
- * to `angle`; its label, a frame's things and the arrows bound to them
- * follow, and it joins the frame that wholly holds it. An arrow moved,
- * resized or turned on its own lets go of what it joined, as one a person
- * drags, resizes or turns. Answers the thing's id. */
-export const moving = (
+/** The thing resized, placed at `at` or beside another, then turned to
+ * `angle`; its label, a frame's things and the arrows bound to them follow,
+ * and it joins the frame that wholly holds it. An arrow moved, resized or
+ * turned on its own lets go of what it joined, as one a person drags,
+ * resizes or turns. */
+const moving = (
   board: Board,
-  input: {
-    readonly thing: string;
-    readonly at?: At | undefined;
-    readonly near?: { readonly of: string; readonly side: Side } | undefined;
-    readonly size?: { readonly w: number; readonly h: number } | undefined;
-    readonly angle?: number | undefined;
-  },
+  scene: Scene,
+  thing: Element,
+  input: OneChange,
+  looked: Looked,
   env: RenderEnvironment,
-): Result.Result<Change<string>, ThingGone | DoesNotTurn> => {
-  const scene = sceneOf(board);
-  const found = resolve(scene, input.thing);
-  if (Result.isFailure(found)) return Result.fail(found.failure);
-  const thing = found.success;
-  if (input.angle !== undefined && !canRotateElement(thing)) return Result.fail(new DoesNotTurn());
-  const of = input.near ? resolve(scene, input.near.of) : undefined;
+): Result.Result<void, ThingGone | DoesNotTurn> => {
+  if (!input.at && !input.near && !input.size && input.angle === undefined) return Result.void;
+  // Its words were taken away by the same change.
+  if (thing.isDeleted) return Result.fail(new ThingGone({ thing: thing.id }));
+  if (input.angle !== undefined && !canRotateElement(thing))
+    return Result.fail(new DoesNotTurn({ thing: thing.id }));
+  const of = input.near ? lookup(board, scene, input.near.of) : undefined;
   if (of && Result.isFailure(of)) return Result.fail(of.failure);
   const map = () => scene.getNonDeletedElementsMap();
   const moved = new Set<Element>([thing]);
-  const looked: Looked = new Set();
   if (input.size) {
     const { w, h } = input.size;
     if (isTextElement(thing)) {
@@ -1104,8 +1196,8 @@ export const moving = (
         w,
         h,
         thing as NonDeleted<ExcalidrawElement>,
-        board.byId.get(thing.id) as NonDeleted<ExcalidrawElement>,
-        board.byId,
+        structuredClone(thing) as NonDeleted<ExcalidrawElement>,
+        map(),
         scene,
         "se",
         { renderEnvironment: env },
@@ -1136,7 +1228,7 @@ export const moving = (
           boxOf((of as Result.Success<Element, never>).success),
           (input.near as { side: Side }).side,
           { w: thing.width, h: thing.height },
-          obstacles(scene.getNonDeletedElements(), held, looked),
+          clearBeside(thing, obstacles(scene.getNonDeletedElements(), held, looked)),
         );
     for (const each of shift(scene, thing, at.x - thing.x, at.y - thing.y)) moved.add(each);
     if (isArrowElement(thing))
@@ -1162,7 +1254,7 @@ export const moving = (
         looked,
       );
   } else reframe(scene, [thing], looked);
-  return Result.succeed(changeOf(board, scene, thing.id, looked));
+  return Result.void;
 };
 
 /** What removing `ids` takes: the things, what removed frames hold, every
@@ -1179,8 +1271,7 @@ export const erasure = (
 ): Result.Result<Erasure, ThingGone> => {
   const named: Element[] = [];
   for (const id of ids) {
-    const found = board.byId.get(id);
-    const thing = found && isBoundToContainer(found) ? board.byId.get(found.containerId) : found;
+    const thing = thingOn(board, id);
     if (!thing) return Result.fail(new ThingGone({ thing: id }));
     if (!named.includes(thing)) named.push(thing);
   }
@@ -1253,7 +1344,7 @@ export const regionOf = (
   if (ids) {
     around = [];
     for (const id of ids) {
-      const found = board.byId.get(id);
+      const found = thingOn(board, id);
       if (!found) return Result.fail(new ThingGone({ thing: id }));
       around.push(found);
       const text = getBoundTextElement(found, board.byId);
