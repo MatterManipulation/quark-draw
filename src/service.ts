@@ -269,7 +269,7 @@ const Color = Schema.String.check(
     (color) =>
       (COLORS as readonly string[]).includes(color) ||
       normalizeInputColor(color) !== null ||
-      `"${color}" is not a colour Draw knows: give a palette name (${COLORS.join(", ")}) or a CSS colour`,
+      `"${color.slice(0, 64)}" is not a colour Draw knows: give a palette name (${COLORS.join(", ")}) or a CSS colour`,
     { description: "a palette name or a colour the editor accepts" },
   ),
   Schema.isMaxCodePoints(64),

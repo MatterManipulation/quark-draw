@@ -598,7 +598,9 @@ const arrowBetween = (
 
 /** Why an arrow, named by `where`, can't end at `thing`. */
 const doesNotBind = (where: string, thing: Element) =>
-  new ElementMalformed({ problem: `${where}: an arrow doesn't bind to a ${thing.type}.` });
+  new ElementMalformed({
+    problem: `${where}: an arrow doesn't bind to ${thing.type === "arrow" ? "an" : "a"} ${thing.type}. End one beside it instead, as an element with no binding there.`,
+  });
 
 /** `arrow` bound at both ends, as a person draws one between two things. */
 const joinEnds = (

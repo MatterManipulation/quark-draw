@@ -1563,7 +1563,7 @@ it.effect("an arrow to what no arrow attaches to is refused by name, with nothin
           ),
         ).toMatchObject({
           _tag: "ELEMENT_MALFORMED",
-          problem: `Arrow 2 ("${from}" to "${to}"): an arrow doesn't bind to a ${type}.`,
+          problem: `Arrow 2 ("${from}" to "${to}"): an arrow doesn't bind to ${type === "arrow" ? "an" : "a"} ${type}. End one beside it instead, as an element with no binding there.`,
         });
     expect(yield* stored(scene)).toEqual(was);
   }),
