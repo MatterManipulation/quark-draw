@@ -19,7 +19,7 @@ A board is shared: the person sees each change as you make it, and moves and fix
 - Use frames for groups. A frame holds what lies wholly inside it once the call's things are placed, and moving it moves its things.
 - Colour should mean something (one colour per kind of thing), not decorate.
 
-**Look when layout matters.** `matter_draw_look` after arranging several things, not before (the outline has every place and size), or when the person talks about how the board looks.
+**Look when layout matters.** Give `look: true` with the `add` or `edit` that finishes the layout: its answer then has a picture of what changed. Not before: the outline has every place and size. `matter_draw_look` is for when the person talks about how the board looks.
 
 **Show the person what you mean.** `matter_draw_show` needs the board open: `matter_window_open` with quark `draw`, view `board`, params `{id}`. `look` draws a live item as a named box; `matter_screenshot` after `show` pictures it as the person sees it.
 

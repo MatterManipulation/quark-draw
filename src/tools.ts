@@ -135,17 +135,10 @@ export const thingsOf = (
       return change.answer;
     });
 
-  const handlers = {
-    outline: Effect.fn(function* ({ board, from }) {
-      const { id, title, board: things } = yield* read(board);
-      const scene = open.get(id);
-      const selected = scene ? (yield* scene.state.get).selected : [];
-      const text = outline(things, { id, title }, selected, from);
-      if (text === undefined) return yield* new ThingGone({ thing: from ?? "" });
-      return text;
-    }),
-    look: Effect.fn(function* ({ board, things: ids }) {
-      const { title, board: things } = yield* read(board);
+  /** Attaches a picture of the board, or of the region around `ids`, to the
+   * call's answer; answers what it shows. */
+  const pictured = (title: string, things: Board, ids?: readonly string[]) =>
+    Effect.gen(function* () {
       const found = regionOf(things, ids);
       if (Result.isFailure(found)) return yield* found.failure;
       if (!found.success) return `${title} is empty.`;
@@ -164,6 +157,37 @@ export const thingsOf = (
       const at = `${Math.round(region.x)},${Math.round(region.y)} to ${Math.round(region.x + region.w)},${Math.round(region.y + region.h)}`;
       const small = scale < 0.5 ? " Name things to look closer." : "";
       return `${title}, ${at}, drawn at ${Math.round(scale * 100)}%.${small}`;
+    });
+
+  /** What a change already written did, pictured: the region around `ids`,
+   * what the call made or named. The change stands whether or not the page
+   * draws it, so this never fails: it says why there is no picture. */
+  const changePictured = (title: string, after: Board, ids: readonly string[]) => {
+    const left = ids.filter((id) => after.byId.has(id));
+    if (!left.length) return Effect.succeed("No picture: nothing of it is left on the board.");
+    const none = Effect.succeed(
+      "The change is made, but Matter's window drew no picture of it. Don't repeat it: `matter_draw_look` can try again.",
+    );
+    return pictured(title, after, left).pipe(
+      Effect.catch(() => none),
+      Effect.catchDefect((defect) =>
+        Effect.andThen(Effect.logError("A change's picture failed", defect), none),
+      ),
+    );
+  };
+
+  const handlers = {
+    outline: Effect.fn(function* ({ board, from }) {
+      const { id, title, board: things } = yield* read(board);
+      const scene = open.get(id);
+      const selected = scene ? (yield* scene.state.get).selected : [];
+      const text = outline(things, { id, title }, selected, from);
+      if (text === undefined) return yield* new ThingGone({ thing: from ?? "" });
+      return text;
+    }),
+    look: Effect.fn(function* ({ board, things: ids }) {
+      const { title, board: things } = yield* read(board);
+      return yield* pictured(title, things, ids);
     }),
     show: Effect.fn(function* ({ board, things: ids }) {
       const { id: on, title, board: things } = yield* read(board);
@@ -182,7 +206,7 @@ export const thingsOf = (
         ? `The window of ${title} went to ${counted(ids.length, THINGS)}.`
         : `The window of ${title} shows all of it.`;
     }),
-    add: Effect.fn(function* ({ board, title, things, arrows, elements }) {
+    add: Effect.fn(function* ({ board, title, things, arrows, elements, look }) {
       // Each live item named first, as Matter stamps it and its owner
       // describes it now; its failure is Matter's, passed on as it is.
       const placing: Placing[] = [];
@@ -198,10 +222,19 @@ export const thingsOf = (
         arrows: arrows.map(short),
         elements: elements.map(short),
       });
-      if (on.id !== undefined) return told(yield* commit(on.id, change));
+      const { made, arrows: joined, elements: drawn } = change.answer;
+      const ids = [...Object.values(made), ...joined, ...drawn];
+      const withPicture = <A extends object>(answer: A) =>
+        look
+          ? Effect.map(changePictured(on.title, change.after, ids), (picture) => ({
+              ...answer,
+              picture,
+            }))
+          : Effect.succeed(answer);
+      if (on.id !== undefined) return yield* withPicture(told(yield* commit(on.id, change)));
       // The board and what is drawn on it, or neither.
       if (!storedOf(change.things)) return yield* new ThingTooLarge();
-      return yield* Effect.uninterruptible(
+      const answer = yield* Effect.uninterruptible(
         Effect.gen(function* () {
           const made = yield* boards.handlers.create({ title: on.title });
           const answer = yield* Effect.onError(commit(made.id, change), () =>
@@ -210,12 +243,16 @@ export const thingsOf = (
           return { board: made.id, ...told(answer) };
         }),
       );
+      return yield* withPicture(answer);
     }),
-    edit: Effect.fn(function* ({ board, changes }) {
-      const { id, board: before } = yield* read(board);
+    edit: Effect.fn(function* ({ board, changes, look }) {
+      const { id, title, board: before } = yield* read(board);
       const change = yield* measured((env) => changing(before, changes, env));
       yield* commit(id, change);
-      return answerOf(change);
+      const answer = answerOf(change);
+      return look
+        ? `${answer}\n${yield* changePictured(title, change.after, change.answer)}`
+        : answer;
     }),
     erase: Effect.fn(function* ({ board, things }) {
       const { id, board: before } = yield* read(board);
