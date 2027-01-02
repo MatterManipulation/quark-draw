@@ -3,7 +3,16 @@
 import { expect, it } from "@effect/vitest";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { ADD_MOST, COORDINATE, ERASE_MOST, SIZE_MOST, TEXT_MOST, Things } from "../src/service.js";
+import {
+  ADD_MOST,
+  CHANGE_MOST,
+  COLORS,
+  COORDINATE,
+  ERASE_MOST,
+  SIZE_MOST,
+  TEXT_MOST,
+  Things,
+} from "../src/service.js";
 
 type Members = Record<string, { input: Schema.Struct.Fields }>;
 const { members } = (Things as unknown as Record<symbol, { members: Members }>)[
@@ -23,6 +32,7 @@ const thing = (fields: object) => ({ things: [{ ref: "a", ...fields }] });
 const box = (fields: object) => thing({ kind: "box", ...fields });
 const item = { quark: "terminal", kind: "session", id: "one" };
 const tile = (fields: object) => thing({ item, ...fields });
+const change = (fields: object) => ({ changes: [{ thing: "a", ...fields }] });
 const arrow = (fields: object) => ({ arrows: [{ from: "a", to: "b", ...fields }] });
 const many = <T>(count: number, each: (index: number) => T) =>
   Array.from({ length: count }, (_, index) => each(index));
@@ -73,8 +83,15 @@ it.each<[string, string, object]>([
       elements: many(ADD_MOST, () => ({ type: "line" })),
     },
   ],
-  ["words taken away", "edit", { thing: "a", text: "", stroke: "red", fill: "transparent" }],
-  ["a turn", "move", { thing: "a", near: { of: "b", side: "below" }, angle: -9 }],
+  ["words taken away", "edit", change({ text: "", stroke: "red", fill: "transparent" })],
+  ["a turn", "edit", change({ near: { of: "b", side: "below" }, angle: -9 })],
+  ["a size without words", "add", box({ text: " ", fontSize: 20 })],
+  ["an arrow's size without words", "add", arrow({ fontSize: 20 })],
+  [
+    "the most changes",
+    "edit",
+    { changes: many(CHANGE_MOST, (index) => ({ thing: `${index}`, text: "A" })) },
+  ],
   ["the most ids", "erase", { things: many(ERASE_MOST, String) }],
   ["the whole board", "look", {}],
   ["the whole board", "show", {}],
@@ -84,8 +101,8 @@ it.each<[string, string, object]>([
 
 const EITHER = "Give a thing either a `kind` or a live `item`";
 const OWNER = "A live item takes no `text`, `color`, `fontSize` or `textAlign`: its owner draws it";
-const STYLE = "`fontSize` and `textAlign` go with `text`, and not on a frame";
-const COLOUR = "Give a palette name or a CSS colour";
+const notColour = (color: string) =>
+  `"${color}" is not a colour Draw knows: give a palette name (${COLORS.join(", ")}) or a CSS colour`;
 const FAR = `Give a number from -${COORDINATE} to ${COORDINATE}`;
 const LARGE = `Give a number from 1 to ${SIZE_MOST}`;
 const REF = "Give a `ref` of 1 to 32 ASCII characters";
@@ -100,15 +117,13 @@ it.each<[string, string, object, string, string]>([
   ["an item with a colour", "add", tile({ color: "red" }), OWNER, '["things"][0]'],
   ["an item with a text size", "add", tile({ fontSize: 20 }), OWNER, '["things"][0]'],
   ["an item with an alignment", "add", tile({ textAlign: "left" }), OWNER, '["things"][0]'],
-  ["a size without words", "add", box({ text: " ", fontSize: 20 }), STYLE, '["things"][0]'],
   [
-    "a frame's name aligned",
+    "an unknown colour",
     "add",
-    thing({ kind: "frame", text: "A", textAlign: "left" }),
-    STYLE,
-    '["things"][0]',
+    box({ color: "light blue" }),
+    notColour("light blue"),
+    '["things"][0]["color"]',
   ],
-  ["an unknown colour", "add", box({ color: "light blue" }), COLOUR, '["things"][0]["color"]'],
   [
     "a colour too long",
     "add",
@@ -143,7 +158,7 @@ it.each<[string, string, object, string, string]>([
     "a ref used twice",
     "add",
     { things: [...boxes(1), ...boxes(1)] },
-    "Give each thing a `ref` of its own",
+    'the ref "0" is used twice: give each thing a ref of its own',
     '["things"]',
   ],
   [
@@ -177,15 +192,41 @@ it.each<[string, string, object, string, string]>([
     '["arrows"][0]["to"]',
   ],
   [
-    "an arrow's size without words",
-    "add",
-    arrow({ fontSize: 20 }),
-    "`fontSize` goes with `text`",
-    '["arrows"][0]',
+    "an unknown colour",
+    "edit",
+    change({ stroke: "nope" }),
+    notColour("nope"),
+    '["changes"][0]["stroke"]',
   ],
-  ["an unknown colour", "edit", { thing: "a", stroke: "nope" }, COLOUR, '["stroke"]'],
-  ["a text too long", "edit", { thing: "a", text: "a".repeat(TEXT_MOST + 1) }, LONG, '["text"]'],
-  ["a place too far", "move", { thing: "a", at: { x: 0, y: -COORDINATE - 1 } }, FAR, '["at"]["y"]'],
+  [
+    "a text too long",
+    "edit",
+    change({ text: "a".repeat(TEXT_MOST + 1) }),
+    LONG,
+    '["changes"][0]["text"]',
+  ],
+  [
+    "a place too far",
+    "edit",
+    change({ at: { x: 0, y: -COORDINATE - 1 } }),
+    FAR,
+    '["changes"][0]["at"]["y"]',
+  ],
+  ["no changes", "edit", { changes: [] }, "Give at least one change", '["changes"]'],
+  [
+    "a change of nothing",
+    "edit",
+    change({}),
+    "Say what to change about this thing: its text, colour, place, size or turn.",
+    '["changes"][0]',
+  ],
+  [
+    "too many changes",
+    "edit",
+    { changes: many(CHANGE_MOST + 1, () => ({ thing: "a", text: "A" })) },
+    MANY,
+    '["changes"]',
+  ],
   ["no ids", "erase", { things: [] }, NONE, '["things"]'],
   ["no ids", "look", { things: [] }, NONE, '["things"]'],
   ["too many ids", "show", { things: many(ERASE_MOST + 1, String) }, MANY, '["things"]'],
@@ -201,8 +242,8 @@ it.each<[string, string, object]>([
   ["an item's malformed kind", "add", thing({ item: { ...item, kind: "A kind" } })],
   ["a thing without a ref", "add", { things: [{ kind: "box" }] }],
   ["an unknown text size", "add", box({ text: "A", fontSize: 18 })],
-  ["a side it doesn't know", "move", { thing: "a", near: { of: "b", side: "under" } }],
-  ["a turn that is no number", "move", { thing: "a", angle: "1" }],
+  ["a side it doesn't know", "edit", change({ near: { of: "b", side: "under" } })],
+  ["a turn that is no number", "edit", change({ angle: "1" })],
 ])("refuses %s (%s)", (_, tool, input) => {
   expect(refusal(tool, input)).toBeDefined();
 });
@@ -211,12 +252,12 @@ it("the published schema keeps what an agent must know and leaves the far limits
   const published = (tool: string) =>
     JSON.stringify(Schema.toJsonSchemaDocument(inputOf(tool)).schema);
   const add = published("add");
-  for (const tool of ["add", "edit", "move", "erase"])
+  for (const tool of ["add", "edit", "erase"])
     expect(published(tool)).not.toMatch(/"(minimum|maximum|minLength|maxLength|minItems)"|anyOf/);
   expect(add).toContain("bronze, or any CSS colour");
   expect(add).toContain("A `ref` of this call, or an id on the board");
   expect(add).toContain("draw skill");
-  // `move` has no refs to name.
-  expect(published("move")).not.toContain("`ref`");
+  // `edit` has no refs to name.
+  expect(published("edit")).not.toContain("`ref`");
   for (const tool of ["look", "show", "erase"]) expect(published(tool)).toContain('"maxItems":200');
 });
