@@ -216,31 +216,54 @@ export const TEXT_MOST = 10_000;
 export const COORDINATE = 1_000_000;
 export const SIZE_MOST = 20_000;
 
+/** A limit no agent needs before it meets it: the JSON Schema agents read
+ * leaves it out, and a refusal says it. */
+const limit = <T>(holds: (value: T) => boolean, says: string) =>
+  // An empty schema of its own: without one, a description after it isn't published.
+  Schema.makeFilter<T>((value) => holds(value) || says, { toJsonSchema: () => ({}) });
+const between = (least: number, most: number) =>
+  limit<number>(
+    (value) => value >= least && value <= most,
+    `Give a number from ${least} to ${most}`,
+  );
+/** Counted in code points; never more than its length. */
+const upTo = (most: number) =>
+  limit<string>(
+    (text) => text.length <= most || [...text].length <= most,
+    `Give at most ${most} characters`,
+  );
+const atMost = (most: number) =>
+  limit<readonly unknown[]>(({ length }) => length <= most, `Give at most ${most} in one call`);
+
 /** One of the editor's things, by its id as the outline gives it. */
-export const ThingId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxCodePoints(256));
+export const ThingId = Schema.String.check(
+  limit((id) => id !== "", "Give an id: this one is empty"),
+  upTo(256),
+);
+const Ids = Schema.Array(ThingId).check(
+  limit(({ length }) => length > 0, "Name at least one thing"),
+  Schema.isMaxLength(ERASE_MOST, { message: `Give at most ${ERASE_MOST} in one call` }),
+);
 /** A new thing's name within one call: short and plain, so `add`'s answer of
  * every new id by its ref stays within what an agent's answer holds. */
-export const Ref = Schema.String.check(Schema.isPattern(/^[ -~]{1,32}$/));
-/** A new thing's name within one call, or an id already on the board. */
-const ThingRef = ThingId.annotate({ description: "A `ref` of this call, or an id on the board." });
-const Coordinate = Schema.Finite.check(
-  Schema.isBetween({ minimum: -COORDINATE, maximum: COORDINATE }),
+export const Ref = Schema.String.check(
+  Schema.isPattern(/^[ -~]{1,32}$/, { message: "Give a `ref` of 1 to 32 ASCII characters" }),
 );
-const Length = Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: SIZE_MOST }));
+const Coordinate = Schema.Finite.check(between(-COORDINATE, COORDINATE));
+const Length = Schema.Finite.check(between(1, SIZE_MOST));
 const At = Schema.Struct({
   x: Coordinate,
   y: Coordinate,
   center: Schema.optionalKey(Schema.Boolean),
-}).annotate({
-  description:
-    "Its top left corner, in the board's units (the outline's); its centre with `center: true`.",
-});
+}).annotate({ description: "Its top left, or its centre with `center: true`." });
 export type At = typeof At.Type;
 const Size = Schema.Struct({ w: Length, h: Length });
 export const SIDES = ["right", "left", "above", "below"] as const;
-const Near = Schema.Struct({ of: ThingRef, side: Schema.Literals(SIDES) }).annotate({
-  description: "Beside that thing, in the first free place on that side.",
-});
+const near = (of: string) =>
+  Schema.Struct({
+    of: ThingId.annotate({ description: of }),
+    side: Schema.Literals(SIDES),
+  }).annotate({ description: "The first free place on that side of it." });
 export const KINDS = ["box", "ellipse", "diamond", "note", "text", "frame"] as const;
 export type Kind = (typeof KINDS)[number];
 /** The editor's palette by name (its shades for fills and inks), or any colour
@@ -262,73 +285,69 @@ export const COLORS = [
   "orange",
   "bronze",
 ] as const;
-// The editor's own check first: a description goes on the last check, and
-// one of the author's own isn't published.
 const Color = Schema.String.check(
-  Schema.makeFilter(
+  limit(
     (color) => (COLORS as readonly string[]).includes(color) || normalizeInputColor(color) !== null,
-    { description: "a palette name or a colour the editor accepts" },
+    "Give a palette name or a CSS colour",
   ),
-  Schema.isMaxCodePoints(64),
+  upTo(64),
 );
-/** How a colour field says what it takes. */
-const COLOR_WORDS = `${COLORS.join(", ")} (the editor's palette), or any CSS colour`;
-const Words = Schema.String.check(Schema.isMaxCodePoints(TEXT_MOST));
+const Words = Schema.String.check(upTo(TEXT_MOST));
 /** The editor's text sizes and alignments, as its pickers offer them. */
-const FontSize = Schema.Literals(Object.values(FONT_SIZES)).annotate({
-  description: "The editor's S, M, L, XL; 20 by default.",
-});
+const FontSize = Schema.Literals(Object.values(FONT_SIZES));
 const ALIGNS = ["left", "center", "right"] as const satisfies readonly Align[];
-const TextAlign = Schema.Literals(ALIGNS).annotate({
-  description: "A label is centred by default.",
-});
+const TextAlign = Schema.Literals(ALIGNS);
 
-const RefOf = Ref.annotate({
-  description: "Your name for it within this call: up to 32 ASCII characters.",
-});
-export const NewShape = Schema.Struct({
-  ref: RefOf,
-  kind: Schema.Literals(KINDS),
-  text: Schema.optionalKey(Words).annotate({ description: "Its label; a frame's name." }),
-  at: Schema.optionalKey(At),
-  near: Schema.optionalKey(Near),
-  size: Schema.optionalKey(Size),
-  color: Schema.optionalKey(Color).annotate({
-    description: `A shape's fill, a text's ink: ${COLOR_WORDS}.`,
-  }),
-  fontSize: Schema.optionalKey(FontSize),
-  textAlign: Schema.optionalKey(TextAlign),
-}).check(
-  Schema.makeFilter(
-    (thing) =>
-      (thing.fontSize === undefined && thing.textAlign === undefined) ||
-      (!!thing.text?.trim() && thing.kind !== "frame") ||
-      "`fontSize` and `textAlign` go with `text`, and not on a frame",
+/** A live item's address, each part as Matter holds it in a gluon's reference. */
+const Item = Schema.Struct({
+  quark: gluonRefSchema.fields.quark.fields.id,
+  kind: gluonRefSchema.fields.kind,
+  id: Schema.String.check(
+    limit(Schema.is(gluonRefSchema.fields.id), "Give the item's `id` as `matter_gluons` names it"),
   ),
-);
-export type NewShape = typeof NewShape.Type;
-/** A live item placed on the board: its tile, which its owner draws. It has
- * no text, colour or turn, so none can be given. */
-export const NewItem = Schema.Struct({
-  ref: RefOf,
-  // Each part as Matter holds it in a gluon's reference.
-  item: Schema.Struct({
-    quark: gluonRefSchema.fields.quark.fields.id,
-    kind: gluonRefSchema.fields.kind,
-    id: gluonRefSchema.fields.id,
-  }).annotate({
+});
+const ThingFields = Schema.Struct({
+  ref: Ref.annotate({
+    description: "Your name for it within this call: up to 32 ASCII characters.",
+  }),
+  kind: Schema.optionalKey(Schema.Literals(KINDS)),
+  item: Schema.optionalKey(Item).annotate({
     description: "A live item as `matter_gluons` names it: its quark's `id`, its `kind` and `id`.",
   }),
+  text: Schema.optionalKey(Words).annotate({ description: "Its label; a frame's name." }),
   at: Schema.optionalKey(At),
-  near: Schema.optionalKey(Near),
+  near: Schema.optionalKey(near("A `ref` of this call, or an id on the board.")),
   size: Schema.optionalKey(Size),
+  color: Schema.optionalKey(Color).annotate({
+    description: `A shape's fill, a text's ink: ${COLORS.join(", ")}, or any CSS colour.`,
+  }),
+  fontSize: Schema.optionalKey(FontSize).annotate({ description: "20 by default." }),
+  textAlign: Schema.optionalKey(TextAlign),
 });
-export type NewItem = typeof NewItem.Type;
-export const NewThing = Schema.Union([NewShape, NewItem]);
-export type NewThing = typeof NewThing.Type;
+type ThingFields = typeof ThingFields.Type;
+/** A thing the editor makes. */
+export type NewShape = Omit<ThingFields, "kind" | "item"> & Required<Pick<ThingFields, "kind">>;
+/** A live item placed on the board: its tile, which its owner draws. It has
+ * no text, colour or turn, so none can be given. */
+export type NewItem = Pick<ThingFields, "ref" | "at" | "near" | "size"> &
+  Required<Pick<ThingFields, "item">>;
+export type NewThing = NewShape | NewItem;
+/** What is wrong with a new thing's fields taken together, if anything. */
+const misfit = ({ kind, item, text, color, fontSize, textAlign }: ThingFields) => {
+  if (!kind === !item) return "Give a thing either a `kind` or a live `item`";
+  const styled = fontSize !== undefined || textAlign !== undefined;
+  if (item && (styled || text !== undefined || color !== undefined))
+    return "A live item takes no `text`, `color`, `fontSize` or `textAlign`: its owner draws it";
+  return styled && (!text?.trim() || kind === "frame")
+    ? "`fontSize` and `textAlign` go with `text`, and not on a frame"
+    : undefined;
+};
+export const NewThing = ThingFields.check(Schema.makeFilter(misfit)).pipe(
+  Schema.refine((thing): thing is NewThing => !thing.kind !== !thing.item),
+);
 export const NewArrow = Schema.Struct({
-  from: ThingRef,
-  to: ThingRef,
+  from: ThingId.annotate({ description: "A `ref` of this call, or an id on the board; `to` too." }),
+  to: ThingId,
   text: Schema.optionalKey(Words),
   fontSize: Schema.optionalKey(FontSize),
 }).check(
@@ -341,14 +360,12 @@ export type NewArrow = typeof NewArrow.Type;
 /** One of the editor's own elements as JSON, which the editor's code checks
  * and completes (`./elements.ts`). */
 export const RawElement = Schema.Record(Schema.String, Schema.Json).annotate({
-  description:
-    "The editor's element JSON (the draw skill's format). `ref` names it in this call; `containerId` and bindings take refs or ids.",
+  description: "The editor's element JSON: read the draw skill for its format.",
 });
 export type RawElement = typeof RawElement.Type;
 /** A turn in radians, clockwise around a thing's centre. */
 const Angle = Schema.Finite.annotate({
-  description:
-    "The turn it ends at, absolute, not added to its turn now: radians clockwise around its centre; 0 is upright.",
+  description: "The turn it ends at, absolute: radians clockwise around its centre; 0 is upright.",
 });
 
 /** What agents read and draw on a board with, as a person does in its window. */
@@ -372,9 +389,7 @@ export const Things = defineService("things", {
   look: {
     input: {
       board: BoardId,
-      things: Schema.optionalKey(
-        Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
-      ).annotate({ description: "Ids to look around; the whole board without." }),
+      things: Schema.optionalKey(Ids),
     },
     output: Schema.String,
     errors: [BoardGone, ThingGone, PageUnanswered],
@@ -388,9 +403,7 @@ export const Things = defineService("things", {
   show: {
     input: {
       board: BoardId,
-      things: Schema.optionalKey(
-        Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
-      ).annotate({ description: "Ids to bring into view; the whole board without." }),
+      things: Schema.optionalKey(Ids),
     },
     output: Schema.String,
     errors: [BoardGone, ThingGone, BoardNotOpen],
@@ -408,15 +421,15 @@ export const Things = defineService("things", {
       board: BoardId,
       things: Schema.optionalKey(
         Schema.Array(NewThing).check(
-          Schema.isMaxLength(ADD_MOST),
-          Schema.makeFilter(
+          atMost(ADD_MOST),
+          limit(
             (things) => new Set(things.map(({ ref }) => ref)).size === things.length,
-            { description: "each `ref` once" },
+            "Give each thing a `ref` of its own",
           ),
         ),
       ),
-      arrows: Schema.optionalKey(Schema.Array(NewArrow).check(Schema.isMaxLength(ADD_MOST))),
-      elements: Schema.optionalKey(Schema.Array(RawElement).check(Schema.isMaxLength(ADD_MOST))),
+      arrows: Schema.optionalKey(Schema.Array(NewArrow).check(atMost(ADD_MOST))),
+      elements: Schema.optionalKey(Schema.Array(RawElement).check(atMost(ADD_MOST))),
     },
     output: Schema.Struct({
       made: Schema.Record(Schema.String, Schema.String),
@@ -437,7 +450,7 @@ export const Things = defineService("things", {
     tool: {
       title: "Draw on a board",
       description:
-        "Adds things (live items too) and arrows between them or what is there, and `elements` (lines, pen strokes, any style); answers new ids by `ref`. Give `at` for an exact place, `near` to go beside a thing, or neither for free space.",
+        "Adds `things` (each a `kind` or a live `item`), `arrows` between them or what is there, and `elements` (lines, pen strokes, any style); answers new ids by `ref`. Give `at`, `near`, or neither for free space.",
       describes: true,
     },
   },
@@ -454,7 +467,7 @@ export const Things = defineService("things", {
           "Its outline and label, or a text's, line's or arrow's colour; as `fill` takes.",
       }),
       fill: Schema.optionalKey(Color).annotate({
-        description: `A shape's or note's fill: ${COLOR_WORDS}.`,
+        description: "A shape's or note's fill: a name `matter_draw_add` lists, or any CSS colour.",
       }),
       fontSize: Schema.optionalKey(FontSize),
       textAlign: Schema.optionalKey(TextAlign),
@@ -483,7 +496,7 @@ export const Things = defineService("things", {
       board: BoardId,
       thing: ThingId,
       at: Schema.optionalKey(At),
-      near: Schema.optionalKey(Near),
+      near: Schema.optionalKey(near("An id on the board.")),
       size: Schema.optionalKey(Size),
       angle: Schema.optionalKey(Angle),
     },
@@ -501,14 +514,14 @@ export const Things = defineService("things", {
     tool: {
       title: "Move a thing",
       description:
-        "Moves `thing` to `at` or beside another (`near`), resizes or turns it; its label, arrows and a frame's things follow. An arrow moved, resized or turned on its own lets go of what it joined. Answers its outline line.",
+        "Moves `thing` to `at` or beside another (`near`), resizes or turns it, and answers its outline line; its label, arrows and a frame's things follow. An arrow moved, resized or turned on its own lets go of what it joined.",
       describes: true,
     },
   },
   erase: {
     input: {
       board: BoardId,
-      things: Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
+      things: Ids,
     },
     output: Schema.String,
     errors: [BoardGone, ThingGone, ThingChanged, ThingTooLarge, BoardFull, StoreFailed],
