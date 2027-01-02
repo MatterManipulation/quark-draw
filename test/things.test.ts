@@ -579,8 +579,10 @@ it.effect("the start of an id stands for it in every call, unless it fits two th
       true,
       false,
     ]);
-    // With its like gone, a shorter start is enough.
-    expect(yield* read()).toContain('Kp3x box "One"');
+    // With its like gone, neither's start comes to stand for the other.
+    expect(yield* read()).toContain('Kp3x1 box "One"');
+    for (const thing of ["Kp3x", "Kp3x2"])
+      expect(yield* Effect.flip(read(thing))).toMatchObject({ _tag: "THING_GONE", thing });
   }),
 );
 

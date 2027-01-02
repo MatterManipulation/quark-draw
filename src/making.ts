@@ -126,7 +126,9 @@ const TYPES = {
 export interface Board {
   readonly elements: readonly OrderedExcalidrawElement[];
   readonly byId: Map<string, OrderedExcalidrawElement>;
-  /** Its things' ids sorted, so those with the same start are neighbours. */
+  /** Its things' ids sorted, so those with the same start are neighbours. The
+   * deleted ones' too: an id told before its thing went never comes to stand
+   * for another. */
   readonly ids: readonly string[];
   readonly deleted: readonly OrderedExcalidrawElement[];
 }
@@ -138,7 +140,7 @@ const boardWith = (
 ): Board => ({
   elements,
   byId: new Map(elements.map((element) => [element.id, element])),
-  ids: elements.map(({ id }) => id).sort(),
+  ids: [...new Set([...elements, ...deleted].map(({ id }) => id))].sort(),
   deleted,
 });
 
@@ -182,8 +184,8 @@ const alike = (a: string, b = "") => {
   return count;
 };
 
-/** An id as agents are told it: its shortest start that no other id on the
- * board has, or all of it where another goes on from it or it is gone. */
+/** An id as agents are told it: its shortest start that no other id has or had
+ * on the board, or all of it where another goes on from it. */
 export const shortOf = (board: Board, id: string) => {
   const at = placeOf(board, id);
   if (board.ids[at] !== id) return id;
@@ -321,7 +323,7 @@ const changeOf = <A>(
   const all = scene.getElementsIncludingDeleted() as readonly OrderedExcalidrawElement[];
   const after = boardWith(
     all.filter((element) => !element.isDeleted),
-    all.filter((element) => element.isDeleted),
+    [...board.deleted, ...all.filter((element) => element.isDeleted)],
   );
   return { after, things, read, answer };
 };

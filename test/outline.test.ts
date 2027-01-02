@@ -166,13 +166,16 @@ it("names each thing by the shortest start of its id no other has, all of it whe
     "abcd",
     "abcdefg",
     "abcdefx",
-    "wxyz",
+    // Longer, so as not to be taken for the deleted one.
+    "wxyz0",
     "pq",
   ]);
-  expect(lines[2]).toMatch(/ in wxyz$/);
+  expect(lines[2]).toMatch(/ in wxyz0$/);
   const xOf = (id: string) => Result.getOrThrow(regionOf(board, [id]))?.x;
   // A whole id wins over the start of another.
-  expect(["abcd", "abcdefx", "wxyz", "pq"].map(xOf)).toEqual([0, 2000, 3000, 4000]);
+  expect(["abcd", "abcdefx", "wxyz0", "pq"].map(xOf)).toEqual([0, 2000, 3000, 4000]);
+  // A start that was the deleted one's stands for nothing now.
+  expect(Result.isFailure(regionOf(board, ["wxyz"]))).toBe(true);
 });
 
 it("says a thing's colours by the names edit takes, and nothing for a new thing's own", () => {
