@@ -118,3 +118,67 @@ it("an arrow whose things lay on each other joins them again once they part", ()
   expect(arrow?.y).toBeGreaterThan(240);
   expect(arrow?.height).toBeGreaterThan(40);
 });
+
+/** Each thing of `after` named by `made`, as left, top, right and bottom. */
+const edges = (after: Board, made: Record<string, string>) =>
+  Object.fromEntries(
+    Object.entries(made).map(([ref, id]) => {
+      const { x, y, width, height } = after.byId.get(id) as ReturnType<typeof newElement>;
+      return [ref, [x, y, x + width, y + height]];
+    }),
+  );
+
+it("frames and things without a place go in a row, clear of every frame", () => {
+  const things = [
+    { ref: "one", kind: "frame" as const, text: "One" },
+    { ref: "two", kind: "frame" as const, text: "Two" },
+    { ref: "box", kind: "box" as const },
+  ];
+  const empty = Result.getOrThrow(adding(boardIn(), { things }, env));
+  expect(edges(empty.after, empty.answer.made)).toEqual({
+    one: [0, 0, 480, 320],
+    two: [540, 0, 1020, 320],
+    box: [1080, 0, 1280, 80],
+  });
+  expect(empty.after.byId.get(empty.answer.made.box as string)?.frameId).toBeNull();
+  // The same right of a frame that is the board's rightmost thing.
+  const board = boardIn(box("b", {}), frame("f", { x: 200, width: 400, height: 300 }));
+  const beyond = Result.getOrThrow(adding(board, { things }, env));
+  expect(edges(beyond.after, beyond.answer.made).one).toEqual([660, 0, 1140, 320]);
+});
+
+it("a frame put beside a thing goes past other frames, and a thing beside one stays in its frame", () => {
+  const board = boardIn(
+    frame("f", { width: 1_000, height: 400 }),
+    box("in", { x: 50, y: 50, frameId: "f" }),
+    frame("g", { x: 3_000, width: 480, height: 320 }),
+  );
+  const near = { of: "in", side: "right" as const };
+  const { after, answer } = Result.getOrThrow(
+    adding(
+      board,
+      {
+        things: [
+          { ref: "box", kind: "box", near },
+          { ref: "frame", kind: "frame", near },
+        ],
+      },
+      env,
+    ),
+  );
+  expect(after.byId.get(answer.made.box as string)).toMatchObject({ x: 210, frameId: "f" });
+  expect(after.byId.get(answer.made.frame as string)?.x).toBe(1_060);
+  const moved = Result.getOrThrow(changing(board, [{ thing: "g", near }], env));
+  expect(moved.after.byId.get("g")?.x).toBe(1_060);
+});
+
+it("a frame's place is decided by the frames it kept clear of", () => {
+  const board = boardIn(box("b", {}), frame("f", { x: 200 }), frame("g", { x: 900 }));
+  const read = (change: Result.Result<{ read: ReadonlyMap<string, unknown> }, unknown>) =>
+    [...Result.getOrThrow(change).read.keys()].sort();
+  const near = { of: "b", side: "right" as const };
+  const all = ["b", "f", "g"];
+  expect(read(adding(board, { things: [{ ref: "n", kind: "frame" }] }, env))).toEqual(all);
+  expect(read(adding(board, { things: [{ ref: "n", kind: "frame", near }] }, env))).toEqual(all);
+  expect(read(changing(board, [{ thing: "g", near }], env))).toEqual(all);
+});

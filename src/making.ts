@@ -5,6 +5,7 @@
 // made again once it is (`./tools.ts`). Nothing here reads or writes the store.
 import {
   COLOR_PALETTE,
+  colorToHex,
   DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX,
   DEFAULT_ELEMENT_STROKE_COLOR_INDEX,
   DEFAULT_STICKY_NOTE_SIZE,
@@ -82,6 +83,7 @@ import { tileFor } from "../ui/live-tile.js";
 import { type Drawing, drawingOf, roundnessOf } from "./elements.js";
 import type { At, Kind, NewArrow, NewItem, NewShape, OneChange, RawElement } from "./service.js";
 import {
+  COLORS,
   DoesNotTurn,
   ElementMalformed,
   LiveItemsFull,
@@ -124,18 +126,31 @@ const TYPES = {
 export interface Board {
   readonly elements: readonly OrderedExcalidrawElement[];
   readonly byId: Map<string, OrderedExcalidrawElement>;
+  /** Its things' ids sorted, so those with the same start are neighbours. The
+   * deleted ones' too: an id told before its thing went never comes to stand
+   * for another. */
+  readonly ids: readonly string[];
   readonly deleted: readonly OrderedExcalidrawElement[];
 }
+
+/** A board of `elements`, in that order, and what was `deleted` from it. */
+const boardWith = (
+  elements: readonly OrderedExcalidrawElement[],
+  deleted: readonly OrderedExcalidrawElement[],
+): Board => ({
+  elements,
+  byId: new Map(elements.map((element) => [element.id, element])),
+  ids: [...new Set([...elements, ...deleted].map(({ id }) => id))].sort(),
+  deleted,
+});
 
 /** The board from its stored texts: each the editor's JSON of one thing. */
 export const boardOf = (texts: Readonly<Record<string, string>>): Board => {
   const all = Object.values(texts).map((text) => JSON.parse(text) as OrderedExcalidrawElement);
-  const elements = all.filter((element) => !element.isDeleted).sort(byIndex);
-  return {
-    elements,
-    byId: new Map(elements.map((element) => [element.id, element])),
-    deleted: all.filter((element) => element.isDeleted),
-  };
+  return boardWith(
+    all.filter((element) => !element.isDeleted).sort(byIndex),
+    all.filter((element) => element.isDeleted),
+  );
 };
 
 /** The board's order: by fractional index, then id, as the editor sorts a
@@ -145,6 +160,47 @@ const byIndex = (a: OrderedExcalidrawElement, b: OrderedExcalidrawElement) => {
   const right = b.index ?? "";
   if (left !== right) return left < right ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+};
+
+/** The fewest characters of an id's start that stand for it. */
+const START_LEAST = 4;
+
+/** Where `start` is, or would go, among the board's sorted ids. */
+const placeOf = ({ ids }: Board, start: string) => {
+  let low = 0;
+  let high = ids.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((ids[middle] as string) < start) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+};
+
+/** How many characters two ids start with alike. */
+const alike = (a: string, b = "") => {
+  let count = 0;
+  while (count < a.length && a[count] === b[count]) count++;
+  return count;
+};
+
+/** An id as agents are told it: its shortest start that no other id has or had
+ * on the board, or all of it where another goes on from it. */
+export const shortOf = (board: Board, id: string) => {
+  const at = placeOf(board, id);
+  if (board.ids[at] !== id) return id;
+  const shared = Math.max(alike(id, board.ids[at - 1]), alike(id, board.ids[at + 1]));
+  return id.slice(0, Math.max(START_LEAST, shared + 1));
+};
+
+/** The thing an agent's id names: a whole id, or a start of only one. A label
+ * stands for the thing it labels. */
+export const thingOn = (board: Board, given: string): Element | undefined => {
+  const at = placeOf(board, given);
+  const [first, next] = [board.ids[at], board.ids[at + 1]];
+  const only = given.length >= START_LEAST && first?.startsWith(given) && !next?.startsWith(given);
+  const found = board.byId.get(only ? (first as string) : given);
+  return found && isBoundToContainer(found) ? board.byId.get(found.containerId) : found;
 };
 
 /** A font string's size and family: "20px Excalifont, …" is 20 and "Excalifont, …". */
@@ -265,12 +321,10 @@ const changeOf = <A>(
   // Not the scene's list of things not deleted: it is kept from when the
   // scene was made, and still holds what the change deleted.
   const all = scene.getElementsIncludingDeleted() as readonly OrderedExcalidrawElement[];
-  const elements = all.filter((element) => !element.isDeleted);
-  const after = {
-    elements,
-    byId: new Map(elements.map((element) => [element.id, element])),
-    deleted: all.filter((element) => element.isDeleted),
-  };
+  const after = boardWith(
+    all.filter((element) => !element.isDeleted),
+    [...board.deleted, ...all.filter((element) => element.isDeleted)],
+  );
   return { after, things, read, answer };
 };
 
@@ -296,21 +350,30 @@ const boxOf = (element: ExcalidrawElement): Box => ({
 const overlaps = (a: Box, b: Box, gap: number) =>
   a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
-/** What of `elements` a placed thing must stay clear of: not labels or
- * arrows, which go around them, nor frames, which hold things. */
-const obstacles = (elements: readonly Element[], apart: ReadonlySet<string>, looked: Looked) =>
+/** What a placed thing may have to stay clear of. A frame holds things, so
+ * only another frame, or what goes to free space, stays clear of one. */
+interface Obstacle extends Box {
+  readonly frame: boolean;
+}
+/** The obstacles among `elements`: not labels or arrows, which go around them. */
+const obstacles = (
+  elements: readonly Element[],
+  apart: ReadonlySet<string>,
+  looked: Looked,
+): Obstacle[] =>
   elements
     .filter(
       (element) =>
-        !apart.has(element.id) &&
-        !isBoundToContainer(element) &&
-        !isLinearElement(element) &&
-        !isFrameLikeElement(element),
+        !apart.has(element.id) && !isBoundToContainer(element) && !isLinearElement(element),
     )
     .map((element) => {
       looked.add(element.id);
-      return boxOf(element);
+      return { ...boxOf(element), frame: isFrameLikeElement(element) };
     });
+
+/** What `thing` stays clear of beside another: a frame only if it is one. */
+const clearBeside = (thing: Element, all: readonly Obstacle[]) =>
+  isFrameLikeElement(thing) ? all : all.filter(({ frame }) => !frame);
 
 /** Where `size` goes on `side` of `of`: beside it, centred on it, then on
  * along that side to the first place clear of everything else. */
@@ -363,6 +426,18 @@ const paletteColor = (color: string, shade: number) => {
 };
 const fillOf = (color: string) => paletteColor(color, DEFAULT_ELEMENT_BACKGROUND_COLOR_INDEX);
 const inkOf = (color: string) => paletteColor(color, DEFAULT_ELEMENT_STROKE_COLOR_INDEX);
+
+/** A stored colour as agents are told it: the palette's name `shadeOf` gives
+ * it for, else its hex; nothing for what is no colour. */
+const colorNames = (shadeOf: (name: string) => string) => {
+  const names = new Map(COLORS.map((name) => [colorToHex(shadeOf(name)), name]));
+  return (color: string) => {
+    const hex = colorToHex(color);
+    return names.get(hex) ?? hex;
+  };
+};
+export const fillNameOf = colorNames(fillOf);
+export const inkNameOf = colorNames(inkOf);
 
 /** A label on `container`, as the editor binds one: centred unless aligned
  * otherwise, in its ink. The caller puts it into the scene. */
@@ -563,11 +638,17 @@ const follow = (scene: Scene, moved: readonly Element[], env: RenderEnvironment)
       });
 };
 
-/** The thing a `ref` of this call or an id on the board stands for: a label
- * stands for the thing it labels, as `add` answers a label's id too. */
-const lookup = (made: ReadonlyMap<string, Element>, scene: Scene, ref: string) => {
+/** The thing in `scene` that a `ref` of this call (`made`) or an id on the
+ * board stands for: a label stands for the thing it labels, as `add` answers
+ * a label's id too. */
+const lookup = (
+  board: Board,
+  scene: Scene,
+  ref: string,
+  made: ReadonlyMap<string, Element> = new Map(),
+) => {
   const map = scene.getNonDeletedElementsMap();
-  const found = made.get(ref) ?? map.get(ref);
+  const found = made.get(ref) ?? map.get(thingOn(board, ref)?.id ?? ref);
   const thing = found && isBoundToContainer(found) ? map.get(found.containerId) : found;
   return thing ? Result.succeed(thing as Element) : Result.fail(new ThingGone({ thing: ref }));
 };
@@ -595,6 +676,12 @@ const arrowBetween = (
   }) as NonDeleted<ExcalidrawArrowElement>;
   return text ? [arrow, label(arrow, text, scene, env, { fontSize })] : [arrow];
 };
+
+/** Why an arrow, named by `where`, can't end at `thing`. */
+const doesNotBind = (where: string, thing: Element) =>
+  new ElementMalformed({
+    problem: `${where}: an arrow doesn't bind to ${thing.type === "arrow" ? "an" : "a"} ${thing.type}. End one beside it instead, as an element with no binding there.`,
+  });
 
 /** `arrow` bound at both ends, as a person draws one between two things. */
 const joinEnds = (
@@ -641,6 +728,7 @@ export const adding = (
   const made = new Map<string, Element>();
   const placed = new Set<string>();
   const looked: Looked = new Set();
+  const find = (ref: string) => lookup(board, scene, ref, made);
   // Each raw element checked and completed by the editor's code first.
   const drawings: { drawing: Drawing; where: string }[] = [];
   for (const [index, raw] of (input.elements ?? []).entries()) {
@@ -660,7 +748,7 @@ export const adding = (
     ...specs.map(({ ref }) => ref),
     ...drawings.flatMap(({ drawing: { ref } }) => (ref === undefined ? [] : [ref])),
   ];
-  const known = (name: string) => refs.includes(name) || board.byId.has(name);
+  const known = (name: string) => refs.includes(name) || thingOn(board, name) !== undefined;
   // Everything named must be there before anything is made.
   for (const spec of specs)
     if (spec.near && !known(spec.near.of))
@@ -731,14 +819,14 @@ export const adding = (
     const spec = pending.splice(Math.max(ready, 0), 1)[0] as Placing;
     const thing = made.get(spec.ref) as Element;
     const near = ready < 0 ? undefined : spec.near;
-    const of = near && (made.get(near.of) ?? scene.getNonDeletedElementsMap().get(near.of));
+    const of = near && Result.getOrUndefined(find(near.of));
     const clear = () => [...still, ...obstacles(fresh, waiting, looked)];
     const size = { w: thing.width, h: thing.height };
     if (!spec.at && of) looked.add(of.id);
     const at = spec.at
       ? cornerOf(scene, thing, spec.at)
       : near && of
-        ? beside(boxOf(of), near.side, size, clear())
+        ? beside(boxOf(of), near.side, size, clearBeside(thing, clear()))
         : freeSpot(clear());
     shift(scene, thing, at.x - thing.x, at.y - thing.y);
     placed.add(spec.ref);
@@ -752,11 +840,11 @@ export const adding = (
     element: drawn[index] as Element,
   }));
   const intoArrow = ({ drawing }: (typeof bound)[number]) => {
-    const container = drawing.container && lookup(made, scene, drawing.container);
+    const container = drawing.container && find(drawing.container);
     return !!container && Result.isSuccess(container) && isArrowElement(container.success);
   };
   for (const each of bound.filter((each) => !intoArrow(each))) {
-    const done = drawText(each, made, scene, env);
+    const done = drawText(each, find, scene, env);
     if (Result.isFailure(done)) return Result.fail(done.failure);
   }
   for (const { drawing, where, element } of bound)
@@ -765,14 +853,11 @@ export const adding = (
       ["end", drawing.end],
     ] as const) {
       if (to === undefined) continue;
-      const found = lookup(made, scene, to);
+      const found = find(to);
       if (Result.isFailure(found)) return Result.fail(found.failure);
       const thing = found.success;
       looked.add(thing.id);
-      if (!isBindableElement(thing))
-        return Result.fail(
-          new ElementMalformed({ problem: `${where}: an arrow doesn't bind to a ${thing.type}.` }),
-        );
+      if (!isBindableElement(thing)) return Result.fail(doesNotBind(where, thing));
       bindBindingElement(
         element as NonDeleted<ExcalidrawArrowElement>,
         thing as NonDeleted<ExcalidrawBindableElement>,
@@ -790,19 +875,20 @@ export const adding = (
       );
     }
   for (const each of bound.filter(intoArrow)) {
-    const done = drawText(each, made, scene, env);
+    const done = drawText(each, find, scene, env);
     if (Result.isFailure(done)) return Result.fail(done.failure);
   }
-  // Both ends of every arrow are read, whether or not they hold it: where
-  // an end lies places the arrow.
   const joined: { line: ReturnType<typeof arrowBetween>; from: Element; to: Element }[] = [];
-  for (const arrow of input.arrows ?? []) {
-    const from = lookup(made, scene, arrow.from);
+  for (const [index, arrow] of (input.arrows ?? []).entries()) {
+    const from = find(arrow.from);
     if (Result.isFailure(from)) return Result.fail(from.failure);
-    const to = lookup(made, scene, arrow.to);
+    const to = find(arrow.to);
     if (Result.isFailure(to)) return Result.fail(to.failure);
-    looked.add(from.success.id);
-    looked.add(to.success.id);
+    for (const end of [from.success, to.success])
+      if (!isBindableElement(end))
+        return Result.fail(
+          doesNotBind(`Arrow ${index + 1} ("${arrow.from}" to "${arrow.to}")`, end),
+        );
     joined.push({
       line: arrowBetween(scene, from.success, to.success, arrow, env),
       from: from.success,
@@ -841,12 +927,12 @@ export const adding = (
  * otherwise. */
 const drawText = (
   { drawing, where, element }: { drawing: Drawing; where: string; element: Element },
-  made: ReadonlyMap<string, Element>,
+  find: (ref: string) => Result.Result<Element, ThingGone>,
   scene: Scene,
   env: RenderEnvironment,
 ): Result.Result<void, ThingGone | ElementMalformed> => {
   if (!isTextElement(element) || drawing.container === undefined) return Result.void;
-  const found = lookup(made, scene, drawing.container);
+  const found = find(drawing.container);
   if (Result.isFailure(found)) return Result.fail(found.failure);
   const container = found.success;
   const malformed = (problem: string) =>
@@ -884,14 +970,6 @@ const drawText = (
   // A shape grown to hold it moves its arrows.
   if (!isArrowElement(container)) follow(scene, [container], env);
   return Result.void;
-};
-
-/** The thing an id names: a label stands for the thing it labels. */
-const resolve = (scene: Scene, id: string) => {
-  const map = scene.getNonDeletedElementsMap();
-  const found = map.get(id);
-  const thing = found && isBoundToContainer(found) ? map.get(found.containerId) : found;
-  return thing ? Result.succeed(thing as Element) : Result.fail(new ThingGone({ thing: id }));
 };
 
 /** A thing recoloured as the editor's stroke and background pickers do: a
@@ -986,12 +1064,12 @@ export const changing = (
   const looked: Looked = new Set();
   const changed: string[] = [];
   for (const change of changes) {
-    const found = resolve(scene, change.thing);
+    const found = lookup(board, scene, change.thing);
     if (Result.isFailure(found)) return Result.fail(found.failure);
     const thing = found.success;
     const edited = editing(scene, thing, change, env);
     if (Result.isFailure(edited)) return Result.fail(edited.failure);
-    const moved = moving(scene, thing, change, looked, env);
+    const moved = moving(board, scene, thing, change, looked, env);
     if (Result.isFailure(moved)) return Result.fail(moved.failure);
     changed.push(thing.id);
   }
@@ -1089,6 +1167,7 @@ const write = (
  * turned on its own lets go of what it joined, as one a person drags,
  * resizes or turns. */
 const moving = (
+  board: Board,
   scene: Scene,
   thing: Element,
   input: OneChange,
@@ -1100,7 +1179,7 @@ const moving = (
   if (thing.isDeleted) return Result.fail(new ThingGone({ thing: thing.id }));
   if (input.angle !== undefined && !canRotateElement(thing))
     return Result.fail(new DoesNotTurn({ thing: thing.id }));
-  const of = input.near ? resolve(scene, input.near.of) : undefined;
+  const of = input.near ? lookup(board, scene, input.near.of) : undefined;
   if (of && Result.isFailure(of)) return Result.fail(of.failure);
   const map = () => scene.getNonDeletedElementsMap();
   const moved = new Set<Element>([thing]);
@@ -1149,7 +1228,7 @@ const moving = (
           boxOf((of as Result.Success<Element, never>).success),
           (input.near as { side: Side }).side,
           { w: thing.width, h: thing.height },
-          obstacles(scene.getNonDeletedElements(), held, looked),
+          clearBeside(thing, obstacles(scene.getNonDeletedElements(), held, looked)),
         );
     for (const each of shift(scene, thing, at.x - thing.x, at.y - thing.y)) moved.add(each);
     if (isArrowElement(thing))
@@ -1192,8 +1271,7 @@ export const erasure = (
 ): Result.Result<Erasure, ThingGone> => {
   const named: Element[] = [];
   for (const id of ids) {
-    const found = board.byId.get(id);
-    const thing = found && isBoundToContainer(found) ? board.byId.get(found.containerId) : found;
+    const thing = thingOn(board, id);
     if (!thing) return Result.fail(new ThingGone({ thing: id }));
     if (!named.includes(thing)) named.push(thing);
   }
@@ -1266,7 +1344,7 @@ export const regionOf = (
   if (ids) {
     around = [];
     for (const id of ids) {
-      const found = board.byId.get(id);
+      const found = thingOn(board, id);
       if (!found) return Result.fail(new ThingGone({ thing: id }));
       around.push(found);
       const text = getBoundTextElement(found, board.byId);

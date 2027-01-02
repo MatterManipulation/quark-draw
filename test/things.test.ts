@@ -4,7 +4,9 @@
 
 import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
+import { randomId, reseed } from "@excalidraw/common";
 import { runQuark, startQuark } from "@matter/testing";
+import Database from "better-sqlite3";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -12,6 +14,7 @@ import * as SchemaAST from "effect/SchemaAST";
 import * as TestClock from "effect/testing/TestClock";
 import draw from "../src/index.js";
 import { BoardScene, Boards, Changes, OneChange, Page, Things } from "../src/service.js";
+import { STORE_FILE } from "../src/store.js";
 
 /** The page's stand-in: a width per character that varies by character, so
  * it is no count of characters, scaled by the font's size. */
@@ -72,8 +75,10 @@ const stored = (scene: Scene) =>
 const labelOf = (things: Record<string, Stored>, id: string) =>
   Object.values(things).find((thing) => thing.containerId === id && !thing.isDeleted);
 
-/** A board open in a window for the whole test, as a person has it. */
+/** A board open in a window for the whole test, as a person has it. The ids
+ * the editor makes count from id0, too short for an agent to be told less. */
 const launch = Effect.gen(function* () {
+  reseed(1);
   const quark = yield* startQuark(draw);
   const { id: board } = yield* quark.call(Boards.create, { title: "Launch plan" });
   const scene = yield* quark.follow(BoardScene.scene, { board });
@@ -338,6 +343,77 @@ it.effect("show asks the board's windows to go to things, and says when none sho
   }),
 );
 
+it.effect("add with a title makes the board it draws on, and answers its id", () =>
+  Effect.gen(function* () {
+    const quark = yield* startQuark(draw);
+    const things = ["a", "b", "c"].map((ref) => ({ ref, kind: "box" as const }));
+    const drawing = { title: " Launch plan ", things };
+    expect(yield* quark.agent.describe(Things.add, drawing)).toBe(
+      "Add 3 boxes to a new board, Launch plan",
+    );
+    const { board, made } = yield* quark.agent.call(Things.add, drawing);
+    expect(Object.keys(made)).toEqual(["a", "b", "c"]);
+    expect(yield* quark.call(Boards.list)).toMatchObject([
+      { id: board, title: "Launch plan", things: 3 },
+    ]);
+    // On a board already there, the answer holds no board.
+    const more = { board: "Launch plan", things: [{ ref: "d", kind: "box" as const }] };
+    expect(yield* quark.agent.call(Things.add, more)).not.toHaveProperty("board");
+    // A title alone makes an empty board.
+    expect(yield* quark.agent.describe(Things.add, { title: "Hiring" })).toBe(
+      "Make an empty board, Hiring",
+    );
+    const empty = yield* quark.agent.call(Things.add, { title: "Hiring" });
+    expect(empty).toMatchObject({ made: {}, arrows: [], elements: [] });
+    expect((yield* quark.call(Boards.list)).find(({ id }) => id === empty.board)).toMatchObject({
+      title: "Hiring",
+      things: 0,
+    });
+  }),
+);
+
+it.effect("add with a title that fails leaves no board", () =>
+  Effect.gen(function* () {
+    const quark = yield* startQuark(draw);
+    const title = "Launch plan";
+    // Refused before the board is made.
+    expect(
+      yield* Effect.flip(
+        quark.agent.call(Things.add, { title, arrows: [{ from: "here", to: "there" }] }),
+      ),
+    ).toMatchObject({ _tag: "THING_GONE" });
+    expect(yield* quark.call(Boards.list)).toEqual([]);
+    // Refused as it is written, the board already made.
+    const db = yield* Effect.acquireRelease(
+      Effect.sync(() => new Database(join(quark.dataDir, STORE_FILE))),
+      (db) => Effect.sync(() => db.close()),
+    );
+    db.exec(`CREATE TRIGGER refuse_write BEFORE INSERT ON things
+      BEGIN SELECT RAISE(ABORT, 'write refused'); END`);
+    expect(
+      yield* Effect.flip(
+        quark.agent.call(Things.add, { title, things: [{ ref: "a", kind: "box" }] }),
+      ),
+    ).toMatchObject({ _tag: "STORE_FAILED" });
+    expect(yield* quark.call(Boards.list)).toEqual([]);
+    yield* quark.restart;
+    expect(yield* quark.call(Boards.list)).toEqual([]);
+  }),
+);
+
+it.effect("add takes a board or a title, and says so when given both or neither", () =>
+  Effect.gen(function* () {
+    const { quark, board } = yield* launch;
+    const things = [{ ref: "a", kind: "box" as const }];
+    for (const input of [{ things }, { board, title: "Hiring", things }])
+      expect(yield* Effect.flip(quark.agent.call(Things.add, input))).toMatchObject({
+        _tag: "ONE_BOARD_NEEDED",
+        message: "Give either a board to draw on or the title of a new one.",
+      });
+    expect(yield* quark.call(Boards.list)).toMatchObject([{ id: board, things: 0 }]);
+  }),
+);
+
 it.effect("edit and erase change the board as the window would", () =>
   Effect.gen(function* () {
     const { quark, board, scene } = yield* launch;
@@ -454,7 +530,7 @@ it.effect("many changes are one write, each made on what those before it left", 
     expect(answer.split("\n")).toEqual([
       "Removed: it had no text left.",
       `${a} box "A" at 1000,0 size 200x80`,
-      `${b} box "Gateway" at 1260,0 size 200x80`,
+      `${b} box "Gateway" at 1260,0 size 200x80 red`,
       expect.stringContaining(`${arrow} arrow (0,900) -> (300,`),
       expect.stringContaining(`${arrow} arrow (0,900) -> (300,`),
     ]);
@@ -573,6 +649,147 @@ it.effect("each change is said in one line by the names on the board", () =>
     expect(
       yield* quark.agent.describe(Things.erase, { board, things: [api, made.client as string] }),
     ).toBe("Remove 2 things and 2 arrows from Launch plan");
+  }),
+);
+
+it.effect("add answers each new thing's id by its start", () =>
+  Effect.gen(function* () {
+    const { quark, board } = yield* launch;
+    for (let made = 0; made < 1000; made++) randomId();
+    const { made } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [{ ref: "api", kind: "box" }],
+    });
+    expect(made).toEqual({ api: "id10" });
+  }),
+);
+
+it.effect("the start of an id stands for it in every call, unless it fits two things or none", () =>
+  Effect.gen(function* () {
+    const { quark, board, scene } = yield* launch;
+    yield* standIn(quark);
+    const { made } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [{ ref: "api", kind: "box", at: { x: 0, y: 0 } }],
+    });
+    // Things with ids as long as the editor makes them, two alike at their start.
+    const box = (yield* stored(scene))[made.api as string] as Stored;
+    const [one, two, far] = [
+      "Kp3x1aaaaaaaaaaaaaaaa",
+      "Kp3x2bbbbbbbbbbbbbbbb",
+      "Qw7zcccccccccccccccc",
+    ];
+    yield* quark.call(BoardScene.commit, {
+      board,
+      things: [one, two, far].map((id, index) =>
+        JSON.stringify({ ...box, id, x: 1000 * (index + 1) }),
+      ),
+    });
+    const read = (from?: string) =>
+      quark.agent.call(Things.outline, { board, ...(from ? { from } : {}) });
+    expect((yield* read()).split("\n").slice(2)).toEqual([
+      "Kp3x1 box at 1000,0 size 200x80",
+      "Kp3x2 box at 2000,0 size 200x80",
+      "Qw7z box at 3000,0 size 200x80",
+      `${box.id} box at 0,0 size 200x80`,
+    ]);
+    expect((yield* read("Qw7z")).split("\n").slice(0, 2)).toEqual([
+      `Board "Launch plan" (${board}), from Qw7z:`,
+      "Qw7z box at 3000,0 size 200x80",
+    ]);
+
+    // A ref of the call wins over the start of an id; a start goes where an id does.
+    const added = yield* quark.agent.call(Things.add, {
+      board,
+      things: [
+        { ref: "Kp3x2", kind: "box", at: { x: 0, y: 500 } },
+        { ref: "by", kind: "box", near: { of: "Qw7z", side: "right" } },
+      ],
+      arrows: [
+        { from: "Kp3x1", to: "Qw7zcc" },
+        { from: "Kp3x2", to: far as string },
+      ],
+      elements: [
+        { type: "text", text: "Far", containerId: "Qw7z" },
+        {
+          type: "arrow",
+          x: 0,
+          y: 0,
+          points: [
+            [0, 0],
+            [10, 0],
+          ],
+          startBinding: { elementId: "Kp3x1" },
+          endBinding: { elementId: "Qw7z" },
+        },
+      ],
+    });
+    let things = yield* stored(scene);
+    const ends = (id: string | undefined) => {
+      const { startBinding, endBinding } = things[id as string] as Line;
+      return [startBinding?.elementId, endBinding?.elementId];
+    };
+    expect(added.arrows.map(ends)).toEqual([
+      [one, far],
+      [added.made.Kp3x2, far],
+    ]);
+    expect(ends(added.elements[1])).toEqual([one, far]);
+    expect(labelOf(things, far as string)).toMatchObject({ text: "Far" });
+    expect(things[added.made.by as string]?.x).toBe(3000 + 200 + 60);
+
+    expect(yield* quark.agent.describe(Things.show, { board, things: ["Qw7z"] })).toBe("Show Far");
+    yield* quark.agent.call(Things.show, { board, things: ["Qw7z"] });
+    // The window is told the whole id.
+    expect((yield* scene.until(() => true)).shown.things).toEqual([far]);
+    const edit = { board, changes: [{ thing: "Kp3x1", text: "One", fill: "blue" }] };
+    expect(yield* quark.agent.describe(Things.edit, edit)).toBe(
+      "Write One on a box and colour it blue",
+    );
+    expect(yield* quark.agent.call(Things.edit, edit)).toBe(
+      'Kp3x1 box "One" at 1000,0 size 200x80 blue',
+    );
+    const move = {
+      board,
+      changes: [{ thing: "Kp3x2", near: { of: "Kp3x1", side: "below" as const } }],
+    };
+    expect(yield* quark.agent.describe(Things.edit, move)).toBe("Move a box");
+    expect(yield* quark.agent.call(Things.edit, move)).toBe("Kp3x2 box at 1000,140 size 200x80");
+
+    // A start of two, of none, or too short a one is refused as an unknown id is.
+    for (const thing of ["Kp3x", "Kp3x3", "Qw7"]) {
+      const gone = { _tag: "THING_GONE", thing };
+      const arrows = [{ from: "Qw7z", to: thing }];
+      expect(yield* Effect.flip(read(thing))).toMatchObject(gone);
+      expect(
+        yield* Effect.flip(quark.agent.call(Things.look, { board, things: [thing] })),
+      ).toMatchObject(gone);
+      expect(yield* Effect.flip(quark.agent.call(Things.add, { board, arrows }))).toMatchObject(
+        gone,
+      );
+      expect(
+        yield* Effect.flip(
+          quark.agent.call(Things.edit, { board, changes: [{ thing, text: "No" }] }),
+        ),
+      ).toMatchObject(gone);
+      const erase = { board, things: [thing] };
+      expect(yield* quark.agent.describe(Things.erase, erase)).toBeUndefined();
+      expect(yield* Effect.flip(quark.agent.call(Things.erase, erase))).toMatchObject(gone);
+    }
+
+    expect(yield* quark.agent.describe(Things.erase, { board, things: ["Kp3x2"] })).toBe(
+      "Remove a box",
+    );
+    yield* quark.agent.call(Things.erase, { board, things: ["Kp3x2"] });
+    things = yield* stored(scene);
+    expect([one, two, far].map((id) => things[id as string]?.isDeleted)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    // With its like gone, neither's start comes to stand for the other.
+    expect(yield* read()).toContain('Kp3x1 box "One"');
+    for (const thing of ["Kp3x", "Kp3x2"])
+      expect(yield* Effect.flip(read(thing))).toMatchObject({ _tag: "THING_GONE", thing });
   }),
 );
 
@@ -702,6 +919,28 @@ it.effect("a picture the page draws reaches the agent attached, of the region as
     expect(answer.content).toContainEqual(
       expect.objectContaining({ type: "image", mimeType: "image/png", data: PIXEL }),
     );
+  }),
+);
+
+it.effect("a picture is as large as the board, enlarged when small and reduced when big", () =>
+  Effect.gen(function* () {
+    const quark = yield* runQuark({ folder: join(import.meta.dirname, "..") });
+    const { id: board } = yield* quark.call(Boards.create, { title: "Launch plan" });
+    const scales: number[] = [];
+    for (const [index, x] of [0, 300, 1000, 6000].entries()) {
+      yield* quark.agent.call(Things.add, {
+        board,
+        things: [{ ref: "box", kind: "box", at: { x, y: 0 }, size: { w: 200, h: 80 } }],
+      });
+      const looking = yield* Effect.forkScoped(quark.agent.mcp("matter_draw_look", { board }));
+      const { pictures } = yield* quark.until(Page.asks, (state) => state.pictures.length > 0);
+      const [ask] = pictures;
+      yield* quark.call(Page.drew, { ask: ask?.id as string, png: PIXEL });
+      yield* Fiber.join(looking);
+      scales[index] = ask?.scale as number;
+    }
+    // 280, 580, 1,280 and 6,280 long, with the room around them.
+    expect(scales).toEqual([2, 800 / 580, 1, 1600 / 6280]);
   }),
 );
 
@@ -1470,7 +1709,7 @@ it.effect("a text's size and alignment are set as the editor's pickers set them"
     expect(labelOf(things, made.risk as string)).toMatchObject({ fontSize: 36, baseFontSize: 36 });
     expect(labelOf(things, made.e as string)).toMatchObject({ fontSize: 16 });
 
-    // An arrow's label takes a size as a thing's does, and none without words.
+    // An arrow's label takes a size as a thing's does.
     const joined = yield* quark.agent.call(Things.add, {
       board,
       arrows: [{ from: made.risk as string, to: made.db as string, text: "slows", fontSize: 36 }],
@@ -1478,13 +1717,19 @@ it.effect("a text's size and alignment are set as the editor's pickers set them"
     const said = labelOf(yield* stored(scene), joined.arrows[0] as string) as Text;
     expect(said).toMatchObject({ text: "slows", fontSize: 36 });
     expect(said.width).toBe(widthOf("slows", "36px"));
-    const wordless = yield* Effect.exit(
-      quark.agent.call(Things.add, {
-        board,
-        arrows: [{ from: made.risk as string, to: made.db as string, fontSize: 36 }],
-      }),
-    );
-    expect(wordless._tag).toBe("Failure");
+    // Without words, and on a frame, a size and alignment are let be.
+    const wordless = yield* quark.agent.call(Things.add, {
+      board,
+      things: [
+        { ref: "bare", kind: "box", fontSize: 28, textAlign: "left" },
+        { ref: "f", kind: "frame", text: "Plan", fontSize: 28, textAlign: "left" },
+      ],
+      arrows: [{ from: made.risk as string, to: made.db as string, fontSize: 36 }],
+    });
+    const plain = yield* stored(scene);
+    expect(labelOf(plain, wordless.made.bare as string)).toBeUndefined();
+    expect(plain[wordless.made.f as string]).toMatchObject({ type: "frame", name: "Plan" });
+    expect(labelOf(plain, wordless.arrows[0] as string)).toBeUndefined();
 
     // Larger on the board: its label re-wraps, its box grows and its arrow follows.
     const box = things[made.api as string] as Stored;
@@ -1520,7 +1765,7 @@ it.effect("a text's size and alignment are set as the editor's pickers set them"
     expect(smaller.width).toBe(widthOf("Launch", "16px"));
     expect(smaller.x + smaller.width / 2).toBeCloseTo(middle);
 
-    // A thing with no words takes no size, and a frame's name has none to say.
+    // A thing on the board with no words takes no size.
     expect(
       yield* Effect.flip(
         quark.agent.call(Things.edit, {
@@ -1529,13 +1774,6 @@ it.effect("a text's size and alignment are set as the editor's pickers set them"
         }),
       ),
     ).toMatchObject({ _tag: "TAKES_NO_TEXT" });
-    const framed = yield* Effect.exit(
-      quark.agent.call(Things.add, {
-        board,
-        things: [{ ref: "f", kind: "frame", text: "Plan", fontSize: 28 }],
-      }),
-    );
-    expect(String(framed)).toMatch(/`fontSize` and `textAlign` go with `text`, and not on a frame/);
     expect(
       yield* quark.agent.describe(Things.edit, {
         board,
@@ -1785,45 +2023,128 @@ it.effect("a raw element bound to a thing that moved meanwhile fails THING_CHANG
   }),
 );
 
-it.effect(
-  "an arrow from a thing that can't hold it read that thing: moved meanwhile, it fails",
-  () =>
-    Effect.gen(function* () {
-      const { quark, board, scene } = yield* launch;
-      const standing = yield* standIn(quark);
-      const { made } = yield* quark.agent.call(Things.add, {
-        board,
-        things: [{ ref: "api", kind: "box", text: "API", at: { x: 600, y: 0 } }],
-        elements: [
-          {
-            ref: "road",
-            type: "line",
-            x: 0,
-            y: 0,
-            points: [
-              [0, 0],
-              [200, 0],
-            ],
-          },
-        ],
-      });
-      yield* Fiber.interrupt(standing);
-      const road = made.road as string;
-      const was = yield* stored(scene);
-      expect(
-        yield* whileMoved(
-          { quark, board, scene },
-          road,
-          quark.agent.call(Things.add, {
-            board,
-            arrows: [{ from: road, to: made.api as string, text: "calls" }],
-          }),
-        ),
-      ).toMatchObject({ _tag: "THING_CHANGED" });
-      expect(Object.keys(yield* stored(scene))).toEqual(Object.keys(was));
-    }),
+it.effect("an arrow read the things it joins: one moved meanwhile, it fails", () =>
+  Effect.gen(function* () {
+    const { quark, board, scene } = yield* launch;
+    const standing = yield* standIn(quark);
+    const { made } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [
+        { ref: "api", kind: "box", text: "API", at: { x: 600, y: 0 } },
+        { ref: "road", kind: "box", at: { x: 0, y: 0 } },
+      ],
+    });
+    yield* Fiber.interrupt(standing);
+    const road = made.road as string;
+    const was = yield* stored(scene);
+    expect(
+      yield* whileMoved(
+        { quark, board, scene },
+        road,
+        quark.agent.call(Things.add, {
+          board,
+          arrows: [{ from: road, to: made.api as string, text: "calls" }],
+        }),
+      ),
+    ).toMatchObject({ _tag: "THING_CHANGED" });
+    expect(Object.keys(yield* stored(scene))).toEqual(Object.keys(was));
+  }),
 );
 
 /** A 1×1 PNG. */
 const PIXEL =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+it.effect("an arrow to what no arrow attaches to is refused by name, with nothing written", () =>
+  Effect.gen(function* () {
+    const { quark, board, scene } = yield* launch;
+    const { made, arrows, elements } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [
+        { ref: "a", kind: "box", at: { x: 0, y: 0 } },
+        { ref: "b", kind: "box", at: { x: 600, y: 0 } },
+      ],
+      arrows: [{ from: "a", to: "b" }],
+      elements: [
+        {
+          type: "line",
+          x: 0,
+          y: 300,
+          points: [
+            [0, 0],
+            [100, 0],
+          ],
+        },
+        {
+          type: "freedraw",
+          x: 0,
+          y: 400,
+          points: [
+            [0, 0],
+            [100, 9],
+          ],
+        },
+      ],
+    });
+    const was = yield* stored(scene);
+    const a = made.a as string;
+    for (const [end, type] of [
+      [elements[0], "line"],
+      [elements[1], "freedraw"],
+      [arrows[0], "arrow"],
+    ] as [string, string][])
+      for (const [from, to] of [
+        [a, end],
+        [end, a],
+      ] as [string, string][])
+        expect(
+          yield* Effect.flip(
+            quark.agent.call(Things.add, {
+              board,
+              things: [{ ref: "c", kind: "box" }],
+              arrows: [
+                { from: a, to: "c" },
+                { from, to },
+              ],
+            }),
+          ),
+        ).toMatchObject({
+          _tag: "ELEMENT_MALFORMED",
+          problem: `Arrow 2 ("${from}" to "${to}"): an arrow doesn't bind to ${type === "arrow" ? "an" : "a"} ${type}. End one beside it instead, as an element with no binding there.`,
+        });
+    expect(yield* stored(scene)).toEqual(was);
+  }),
+);
+
+it.effect("a ref used twice and an unknown colour are refused in plain words", () =>
+  Effect.gen(function* () {
+    const { quark, board, scene } = yield* launch;
+    const { made } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [{ ref: "a", kind: "box" }],
+    });
+    const was = yield* stored(scene);
+    const box = { ref: "b", kind: "box" as const };
+    const twice = yield* Effect.exit(
+      quark.agent.call(Things.add, { board, things: [box, { ...box, ref: "c" }, box] }),
+    );
+    expect(String(twice)).toContain('the ref "b" is used twice: give each thing a ref of its own');
+    for (const refused of [
+      yield* Effect.exit(
+        quark.agent.call(Things.edit, {
+          board,
+          changes: [{ thing: made.a as string, fill: "light blue" }],
+        }),
+      ),
+      yield* Effect.exit(
+        quark.agent.call(Things.add, { board, things: [{ ...box, color: "light blue" }] }),
+      ),
+    ]) {
+      expect(String(refused)).toMatch(
+        /"light blue" is not a colour Draw knows: give a palette name \(black, .*\) or a CSS colour/,
+      );
+      expect(String(refused)).not.toContain("<filter>");
+    }
+    expect(yield* stored(scene)).toEqual(was);
+  }),
+);
