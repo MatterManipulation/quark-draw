@@ -4,7 +4,7 @@
 
 import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
-import { reseed } from "@excalidraw/common";
+import { randomId, reseed } from "@excalidraw/common";
 import { runQuark, startQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -447,6 +447,18 @@ it.effect("each change is said in one line by the names on the board", () =>
     expect(
       yield* quark.agent.describe(Things.erase, { board, things: [api, made.client as string] }),
     ).toBe("Remove 2 things and 2 arrows from Launch plan");
+  }),
+);
+
+it.effect("add answers each new thing's id by its start", () =>
+  Effect.gen(function* () {
+    const { quark, board } = yield* launch;
+    for (let made = 0; made < 1000; made++) randomId();
+    const { made } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [{ ref: "api", kind: "box" }],
+    });
+    expect(made).toEqual({ api: "id10" });
   }),
 );
 
