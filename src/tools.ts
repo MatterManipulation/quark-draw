@@ -67,8 +67,11 @@ const storedOf = (made: readonly ExcalidrawElement[]): Thing[] | undefined => {
  * line not measured whole after it is made with that line's words' measures
  * summed, a fraction of a pixel from the page's. */
 const ASKS = 3;
-/** The picture's longer side at most, in pixels, and the most it enlarges. */
+/** The picture's longer side at most, in pixels. An agent pays by the pixel
+ * and reads the board's words at their own size, so only a small region is
+ * enlarged: until it is `LOOK_SMALL` long, or `LOOK_ZOOM` times its size. */
 const LOOK_PIXELS = 1600;
+const LOOK_SMALL = 800;
 const LOOK_ZOOM = 2;
 /** Room around the things looked at. */
 const LOOK_MARGIN = 40;
@@ -141,7 +144,8 @@ export const thingsOf = (
         w: w + LOOK_MARGIN * 2,
         h: h + LOOK_MARGIN * 2,
       };
-      const scale = Math.min(LOOK_ZOOM, LOOK_PIXELS / Math.max(region.w, region.h));
+      const long = Math.max(region.w, region.h);
+      const scale = Math.min(LOOK_ZOOM, Math.max(LOOK_SMALL / long, 1), LOOK_PIXELS / long);
       const drawn = inRegion(things, region).map((element) => JSON.stringify(element));
       const png = yield* page.draw(drawn, region, scale);
       yield* Call.attach({ image: png, mimeType: "image/png" });
