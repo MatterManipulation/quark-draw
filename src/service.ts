@@ -118,8 +118,27 @@ export class PageUnanswered extends CodedError<PageUnanswered>()("PAGE_UNANSWERE
 
 /** A board's own id, made by the backend. */
 export const BoardId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/));
+/** A limit no agent needs before it meets it: the JSON Schema agents read
+ * leaves it out, and a refusal says it. */
+const limit = <T>(holds: (value: T) => boolean, says: string) =>
+  // An empty schema of its own: without one, a description after it isn't published.
+  Schema.makeFilter<T>((value) => holds(value) || says, { toJsonSchema: () => ({}) });
+const between = (least: number, most: number) =>
+  limit<number>(
+    (value) => value >= least && value <= most,
+    `Give a number from ${least} to ${most}`,
+  );
+/** Counted in code points; never more than its length. */
+const upTo = (most: number) =>
+  limit<string>(
+    (text) => text.length <= most || [...text].length <= most,
+    `Give at most ${most} characters`,
+  );
+const atMost = (most: number) =>
+  limit<readonly unknown[]>(({ length }) => length <= most, `Give at most ${most} in one call`);
+
 /** A board as an agent names it, which the boards look up (`boards.ts`). */
-const BoardRef = Schema.String.check(Schema.isMinLength(1), Schema.isMaxCodePoints(256)).annotate({
+const BoardRef = Schema.String.check(upTo(256)).annotate({
   description: "Its id or title.",
 });
 /** What a person or an agent may call a board. */
@@ -236,32 +255,34 @@ export const COORDINATE = 1_000_000;
 export const SIZE_MOST = 20_000;
 
 /** One of the editor's things, by its id as the outline gives it. */
-export const ThingId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxCodePoints(256));
+export const ThingId = Schema.String.check(
+  limit((id) => id !== "", "Give an id: this one is empty"),
+  upTo(256),
+);
+const Ids = Schema.Array(ThingId).check(
+  limit(({ length }) => length > 0, "Name at least one thing"),
+  Schema.isMaxLength(ERASE_MOST, { message: `Give at most ${ERASE_MOST} in one call` }),
+);
 /** A new thing's name within one call: short and plain, so `add`'s answer of
  * every new id by its ref stays within what an agent's answer holds. */
-export const Ref = Schema.String.check(Schema.isPattern(/^[ -~]{1,32}$/));
-/** A new thing's name within one call, or an id already on the board. */
-const ThingRef = ThingId.annotate({ description: "A `ref` of this call, or an id on the board." });
-const Coordinate = Schema.Finite.check(
-  Schema.isBetween({ minimum: -COORDINATE, maximum: COORDINATE }),
+export const Ref = Schema.String.check(
+  Schema.isPattern(/^[ -~]{1,32}$/, { message: "Give a `ref` of 1 to 32 ASCII characters" }),
 );
-const Length = Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: SIZE_MOST }));
+const Coordinate = Schema.Finite.check(between(-COORDINATE, COORDINATE));
+const Length = Schema.Finite.check(between(1, SIZE_MOST));
 const At = Schema.Struct({
   x: Coordinate,
   y: Coordinate,
   center: Schema.optionalKey(Schema.Boolean),
-}).annotate({
-  description:
-    "Its top left corner, in the board's units (the outline's); its centre with `center: true`.",
-});
+}).annotate({ description: "Its top left, or its centre with `center: true`." });
 export type At = typeof At.Type;
 const Size = Schema.Struct({ w: Length, h: Length });
 export const SIDES = ["right", "left", "above", "below"] as const;
-const near = (of: typeof ThingId) =>
-  Schema.Struct({ of, side: Schema.Literals(SIDES) }).annotate({
-    description: "Beside that thing, in the first free place on that side.",
-  });
-const Near = near(ThingRef);
+const near = (of: string) =>
+  Schema.Struct({
+    of: ThingId.annotate({ description: of }),
+    side: Schema.Literals(SIDES),
+  }).annotate({ description: "The first free place on that side of it." });
 export const KINDS = ["box", "ellipse", "diamond", "note", "text", "frame"] as const;
 export type Kind = (typeof KINDS)[number];
 /** The editor's palette by name (its shades for fills and inks), or any colour
@@ -283,69 +304,71 @@ export const COLORS = [
   "orange",
   "bronze",
 ] as const;
-// The editor's own check first: a description goes on the last check, and
-// one of the author's own isn't published.
 const Color = Schema.String.check(
   Schema.makeFilter(
     (color) =>
       (COLORS as readonly string[]).includes(color) ||
       normalizeInputColor(color) !== null ||
       `"${color.slice(0, 64)}" is not a colour Draw knows: give a palette name (${COLORS.join(", ")}) or a CSS colour`,
-    { description: "a palette name or a colour the editor accepts" },
+    { toJsonSchema: () => ({}) },
   ),
-  Schema.isMaxCodePoints(64),
+  upTo(64),
 );
-/** How a colour field says what it takes. */
-const COLOR_WORDS = `${COLORS.join(", ")} (the editor's palette), or any CSS colour`;
-const Words = Schema.String.check(Schema.isMaxCodePoints(TEXT_MOST));
+const Words = Schema.String.check(upTo(TEXT_MOST));
 /** The editor's text sizes and alignments, as its pickers offer them. */
-const FontSize = Schema.Literals(Object.values(FONT_SIZES)).annotate({
-  description: "The editor's S, M, L, XL; 20 by default.",
-});
+const FontSize = Schema.Literals(Object.values(FONT_SIZES));
 const ALIGNS = ["left", "center", "right"] as const satisfies readonly Align[];
-const TextAlign = Schema.Literals(ALIGNS).annotate({
-  description: "A label is centred by default.",
-});
+const TextAlign = Schema.Literals(ALIGNS);
 
-const RefOf = Ref.annotate({
-  description: "Your name for it within this call: up to 32 ASCII characters.",
+/** A live item's address, each part as Matter holds it in a gluon's reference. */
+const Item = Schema.Struct({
+  quark: gluonRefSchema.fields.quark.fields.id,
+  kind: gluonRefSchema.fields.kind,
+  id: Schema.String.check(
+    limit(Schema.is(gluonRefSchema.fields.id), "Give the item's `id` as `matter_gluons` names it"),
+  ),
 });
-export const NewShape = Schema.Struct({
-  ref: RefOf,
-  kind: Schema.Literals(KINDS),
+const ThingFields = Schema.Struct({
+  ref: Ref.annotate({
+    description: "Your name for it within this call: up to 32 ASCII characters.",
+  }),
+  kind: Schema.optionalKey(Schema.Literals(KINDS)),
+  item: Schema.optionalKey(Item).annotate({
+    description:
+      "A live item as `matter_gluons` names it (its quark's `id`, its `kind` and `id`), without text or colour.",
+  }),
   text: Schema.optionalKey(Words).annotate({ description: "Its label; a frame's name." }),
   at: Schema.optionalKey(At),
-  near: Schema.optionalKey(Near),
+  near: Schema.optionalKey(near("A `ref` of this call, or an id on the board.")),
   size: Schema.optionalKey(Size),
   color: Schema.optionalKey(Color).annotate({
-    description: `A shape's fill, a text's ink: ${COLOR_WORDS}.`,
+    description: `A shape's fill, a text's ink: ${COLORS.join(", ")}, or any CSS colour.`,
   }),
-  fontSize: Schema.optionalKey(FontSize),
+  fontSize: Schema.optionalKey(FontSize).annotate({ description: "20 by default." }),
   textAlign: Schema.optionalKey(TextAlign),
 });
-export type NewShape = typeof NewShape.Type;
+type ThingFields = typeof ThingFields.Type;
+/** A thing the editor makes. */
+export type NewShape = Omit<ThingFields, "kind" | "item"> & Required<Pick<ThingFields, "kind">>;
 /** A live item placed on the board: its tile, which its owner draws. It has
  * no text, colour or turn, so none can be given. */
-export const NewItem = Schema.Struct({
-  ref: RefOf,
-  // Each part as Matter holds it in a gluon's reference.
-  item: Schema.Struct({
-    quark: gluonRefSchema.fields.quark.fields.id,
-    kind: gluonRefSchema.fields.kind,
-    id: gluonRefSchema.fields.id,
-  }).annotate({
-    description: "A live item as `matter_gluons` names it: its quark's `id`, its `kind` and `id`.",
-  }),
-  at: Schema.optionalKey(At),
-  near: Schema.optionalKey(Near),
-  size: Schema.optionalKey(Size),
-});
-export type NewItem = typeof NewItem.Type;
-export const NewThing = Schema.Union([NewShape, NewItem]);
-export type NewThing = typeof NewThing.Type;
+export type NewItem = Pick<ThingFields, "ref" | "at" | "near" | "size"> &
+  Required<Pick<ThingFields, "item">>;
+export type NewThing = NewShape | NewItem;
+/** What is wrong with a new thing's fields taken together, if anything. */
+const misfit = ({ kind, item, text, color, fontSize, textAlign }: ThingFields) => {
+  if (!kind === !item) return "Give a thing either a `kind` or a live `item`";
+  const styled = fontSize !== undefined || textAlign !== undefined;
+  if (item && (styled || text !== undefined || color !== undefined))
+    return "A live item takes no `text`, `color`, `fontSize` or `textAlign`: its owner draws it";
+  return undefined;
+};
+export const NewThing = ThingFields.check(Schema.makeFilter(misfit)).pipe(
+  Schema.refine((thing): thing is NewThing => !thing.kind !== !thing.item),
+);
 export const NewArrow = Schema.Struct({
-  from: ThingRef,
-  to: ThingRef,
+  from: ThingId.annotate({ description: "A `ref` of this call, or an id on the board; `to` too." }),
+  to: ThingId,
   text: Schema.optionalKey(Words),
   fontSize: Schema.optionalKey(FontSize),
 });
@@ -353,14 +376,12 @@ export type NewArrow = typeof NewArrow.Type;
 /** One of the editor's own elements as JSON, which the editor's code checks
  * and completes (`./elements.ts`). */
 export const RawElement = Schema.Record(Schema.String, Schema.Json).annotate({
-  description:
-    "The editor's element JSON (the draw skill's `elements.md`). `ref` names it in this call; `containerId` and bindings take refs or ids.",
+  description: "The editor's element JSON: read `elements.md` of the draw skill for its format.",
 });
 export type RawElement = typeof RawElement.Type;
 /** A turn in radians, clockwise around a thing's centre. */
 const Angle = Schema.Finite.annotate({
-  description:
-    "The turn it ends at, absolute, not added to its turn now: radians clockwise around its centre; 0 is upright.",
+  description: "The turn it ends at, absolute: radians clockwise around its centre; 0 is upright.",
 });
 
 /** What `edit` does to one thing: its look and words, then its place. */
@@ -374,12 +395,12 @@ export const OneChange = Schema.Struct({
     description: "Its outline and label, or a text's, line's or arrow's colour; as `fill` takes.",
   }),
   fill: Schema.optionalKey(Color).annotate({
-    description: `A shape's or note's fill: ${COLOR_WORDS}.`,
+    description: `A shape's or note's fill: ${COLORS.join(", ")}, or any CSS colour.`,
   }),
   fontSize: Schema.optionalKey(FontSize),
   textAlign: Schema.optionalKey(TextAlign),
   at: Schema.optionalKey(At),
-  near: Schema.optionalKey(near(ThingId)),
+  near: Schema.optionalKey(near("An id on the board.")),
   size: Schema.optionalKey(Size),
   angle: Schema.optionalKey(Angle),
 }).check(
@@ -392,8 +413,8 @@ export const OneChange = Schema.Struct({
 export type OneChange = typeof OneChange.Type;
 export const Changes = Schema.Array(OneChange)
   .check(
-    Schema.isMinLength(1, { message: "Give at least one change." }),
-    Schema.isMaxLength(CHANGE_MOST),
+    limit(({ length }) => length > 0, "Give at least one change"),
+    atMost(CHANGE_MOST),
   )
   .annotate({
     description: "An arrow moved, resized or turned on its own lets go of what it joined.",
@@ -420,9 +441,7 @@ export const Things = defineService("things", {
   look: {
     input: {
       board: BoardRef,
-      things: Schema.optionalKey(
-        Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
-      ).annotate({ description: "Ids to look around; the whole board without." }),
+      things: Schema.optionalKey(Ids).annotate({ description: "Ids; the whole board without." }),
     },
     output: Schema.String,
     errors: [BoardGone, BoardAmbiguous, ThingGone, PageUnanswered],
@@ -436,9 +455,7 @@ export const Things = defineService("things", {
   show: {
     input: {
       board: BoardRef,
-      things: Schema.optionalKey(
-        Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
-      ).annotate({ description: "Ids to bring into view; the whole board without." }),
+      things: Schema.optionalKey(Ids).annotate({ description: "Ids; the whole board without." }),
     },
     output: Schema.String,
     errors: [BoardGone, BoardAmbiguous, ThingGone, BoardNotOpen],
@@ -459,7 +476,7 @@ export const Things = defineService("things", {
       }),
       things: Schema.optionalKey(
         Schema.Array(NewThing).check(
-          Schema.isMaxLength(ADD_MOST),
+          atMost(ADD_MOST),
           Schema.makeFilter(
             (things) => {
               const seen = new Set<string>();
@@ -470,12 +487,12 @@ export const Things = defineService("things", {
               }
               return true;
             },
-            { description: "each `ref` once" },
+            { toJsonSchema: () => ({}) },
           ),
         ),
       ),
-      arrows: Schema.optionalKey(Schema.Array(NewArrow).check(Schema.isMaxLength(ADD_MOST))),
-      elements: Schema.optionalKey(Schema.Array(RawElement).check(Schema.isMaxLength(ADD_MOST))),
+      arrows: Schema.optionalKey(Schema.Array(NewArrow).check(atMost(ADD_MOST))),
+      elements: Schema.optionalKey(Schema.Array(RawElement).check(atMost(ADD_MOST))),
     },
     output: Schema.Struct({
       /** The new board's id, when `title` made one. */
@@ -500,7 +517,7 @@ export const Things = defineService("things", {
     tool: {
       title: "Draw on a board",
       description:
-        "Adds things, live items, arrows and `elements` (lines, pen strokes, any style) to `board`, or to a new one called `title`; answers new ids by `ref`. Give `at` for an exact place, `near` to go beside a thing, or neither for free space.",
+        "Adds `things` (each a `kind` or a live `item`), `arrows` between them or what is there, and `elements` (lines, pen strokes, any style) to `board` or a new one, `title`; answers new ids by `ref`. Give `at`, `near`, or neither for free space.",
       describes: true,
     },
   },
@@ -533,7 +550,7 @@ export const Things = defineService("things", {
   erase: {
     input: {
       board: BoardRef,
-      things: Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
+      things: Ids,
     },
     output: Schema.String,
     errors: [
