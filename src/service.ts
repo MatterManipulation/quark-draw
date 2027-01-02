@@ -118,7 +118,7 @@ export class PageUnanswered extends CodedError<PageUnanswered>()("PAGE_UNANSWERE
 export const BoardId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/));
 /** A board as an agent names it, which the boards look up (`boards.ts`). */
 const BoardRef = Schema.String.check(Schema.isMinLength(1), Schema.isMaxCodePoints(256)).annotate({
-  description: "The board's id or title.",
+  description: "Its id or title.",
 });
 /** What a person or an agent may call a board. */
 export const Title = Schema.String.check(
@@ -460,7 +460,7 @@ export const Things = defineService("things", {
     tool: {
       title: "Draw on a board",
       description:
-        "Adds things (live items too) and arrows between them or what is there, and `elements` (lines, pen strokes, any style); answers new ids by `ref`. Give `at` for an exact place, `near` to go beside a thing, or neither for free space.",
+        "Adds things, live items, arrows and `elements` (lines, pen strokes, any style) to `board`, or to a new one called `title`; answers new ids by `ref`. Give `at` for an exact place, `near` to go beside a thing, or neither for free space.",
       describes: true,
     },
   },
