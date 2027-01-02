@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { BoardGluon } from "../src/boards.js";
 import draw from "../src/index.js";
-import { BoardScene, Boards, Title } from "../src/service.js";
+import { BoardScene, Boards, Things, Title } from "../src/service.js";
 
 const thing = (id: string, version: number, more: Record<string, unknown> = {}) =>
   JSON.stringify({ id, version, versionNonce: 1, isDeleted: false, ...more });
@@ -49,7 +49,7 @@ it.effect("boards are listed newest first by their last change, untitled ones by
     const quark = yield* startQuark(draw);
     const first = yield* quark.call(Boards.create, { title: "Launch plan" });
     yield* TestClock.adjust("1 minute");
-    const second = yield* quark.agent.call(Boards.create, {});
+    const second = yield* quark.call(Boards.create, {});
     expect(second.title).toBe("Untitled board");
     expect((yield* quark.agent.call(Boards.list)).map(({ id }) => id)).toEqual([
       second.id,
@@ -95,7 +95,50 @@ it.effect("renaming a board that isn't there fails, and has no line", () =>
     const refused = yield* Effect.flip(
       quark.agent.call(Boards.rename, { board: "no-such-board", title: "Roadmap" }),
     );
-    expect(refused).toMatchObject({ code: "BOARD_GONE" });
+    expect(refused).toMatchObject({
+      code: "BOARD_GONE",
+      message: "No board has that id or title.",
+    });
+  }),
+);
+
+it.effect("an agent names a board by its id or its title, whatever its case and outer spaces", () =>
+  Effect.gen(function* () {
+    const quark = yield* startQuark(draw, { answer: () => "confirmed" });
+    const launch = yield* quark.call(Boards.create, { title: "Launch plan" });
+    // Called as the first one's id: the id names the first.
+    const decoy = yield* quark.call(Boards.create, { title: launch.id });
+    for (const board of [launch.id, "Launch plan", "  launch PLAN "])
+      expect(yield* quark.agent.call(Things.outline, { board })).toBe(
+        `Board "Launch plan" (${launch.id}): 0 things.\nNothing selected.`,
+      );
+    expect(yield* quark.agent.describe(Boards.rename, { board: "launch plan", title: "Q3" })).toBe(
+      "Rename Launch plan to Q3",
+    );
+    yield* quark.agent.call(Boards.rename, { board: "launch plan", title: "Q3" });
+    yield* quark.agent.call(Boards.remove, { board: "q3" });
+    expect((yield* quark.agent.call(Boards.list)).map(({ id }) => id)).toEqual([decoy.id]);
+  }),
+);
+
+it.effect("a title two boards have is refused with each one's id and last change", () =>
+  Effect.gen(function* () {
+    const quark = yield* startQuark(draw);
+    const older = yield* quark.call(Boards.create, { title: "Launch plan" });
+    yield* TestClock.adjust("1 minute");
+    const newer = yield* quark.call(Boards.create, { title: "launch plan" });
+    const refused = yield* Effect.flip(
+      quark.agent.call(Things.add, { board: "Launch plan", things: [{ ref: "a", kind: "box" }] }),
+    );
+    expect(refused).toMatchObject({
+      code: "BOARD_AMBIGUOUS",
+      message: "2 boards have that title.",
+      boards: [
+        { id: newer.id, at: newer.at },
+        { id: older.id, at: older.at },
+      ],
+    });
+    expect(yield* quark.agent.call(Boards.list)).toMatchObject([{ things: 0 }, { things: 0 }]);
   }),
 );
 

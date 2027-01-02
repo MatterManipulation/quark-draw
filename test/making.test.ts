@@ -4,7 +4,7 @@
 import { newElement, newFrameElement, Scene } from "@excalidraw/element";
 import * as Result from "effect/Result";
 import { expect, it, vi } from "vitest";
-import { adding, type Board, boardOf, measuring, moving } from "../src/making.js";
+import { adding, type Board, boardOf, changing, measuring } from "../src/making.js";
 
 const env = measuring(new Map(), new Map());
 const range = (count: number) => Array.from({ length: count }, (_, index) => index);
@@ -66,6 +66,21 @@ it("adding many things goes over the board as often as adding a few", () => {
   expect(rebuilds(() => addMany(board, 40))).toBe(rebuilds(() => addMany(board, 2)));
 });
 
+it("many changes copy the board as often as one", () => {
+  const board = boardIn(...range(40).map((index) => box(`b${index}`, { x: index * 300 })));
+  const copies = (count: number) => {
+    const spy = vi.spyOn(globalThis, "structuredClone");
+    try {
+      const changes = range(count).map((index) => ({ thing: `b${index}`, at: { x: 0, y: index } }));
+      expect(Result.isSuccess(changing(board, changes, env))).toBe(true);
+      return spy.mock.calls.length;
+    } finally {
+      spy.mockRestore();
+    }
+  };
+  expect(copies(40)).toBe(copies(1));
+});
+
 it("what joins a resized frame goes above its highest thing, though that one then leaves", () => {
   const board = boardIn(
     box("joins", { x: 10, y: 10 }),
@@ -73,11 +88,35 @@ it("what joins a resized frame goes above its highest thing, though that one the
     box("leaves", { x: 0, y: 900, frameId: "f" }),
     box("stays out", { x: 5_000 }),
   );
-  const change = moving(board, { thing: "f", size: { w: 400, h: 400 } }, env);
+  const change = changing(board, [{ thing: "f", size: { w: 400, h: 400 } }], env);
   const { after } = Result.getOrThrow(change);
   expect(after.elements.map(({ id }) => id)).toEqual(["f", "leaves", "joins", "stays out"]);
   expect(after.byId.get("joins")?.frameId).toBe("f");
   expect(after.byId.get("leaves")?.frameId).toBeNull();
+});
+
+it("an arrow whose things lay on each other joins them again once they part", () => {
+  const made = Result.getOrThrow(
+    adding(
+      boardIn(),
+      {
+        things: [
+          { ref: "a", kind: "box", at: { x: 0, y: 0 } },
+          { ref: "b", kind: "box", at: { x: 0, y: 160 } },
+        ],
+        arrows: [{ from: "a", to: "b" }],
+      },
+      env,
+    ),
+  );
+  const { a, b } = made.answer.made as { a: string; b: string };
+  const on = Result.getOrThrow(
+    changing(made.after, [{ thing: a, at: { x: 0, y: 160 } }], env),
+  ).after;
+  const { after } = Result.getOrThrow(changing(on, [{ thing: b, at: { x: 0, y: 320 } }], env));
+  const arrow = after.byId.get(made.answer.arrows[0] as string);
+  expect(arrow?.y).toBeGreaterThan(240);
+  expect(arrow?.height).toBeGreaterThan(40);
 });
 
 /** Each thing of `after` named by `made`, as left, top, right and bottom. */
@@ -129,7 +168,7 @@ it("a frame put beside a thing goes past other frames, and a thing beside one st
   );
   expect(after.byId.get(answer.made.box as string)).toMatchObject({ x: 210, frameId: "f" });
   expect(after.byId.get(answer.made.frame as string)?.x).toBe(1_060);
-  const moved = Result.getOrThrow(moving(board, { thing: "g", near }, env));
+  const moved = Result.getOrThrow(changing(board, [{ thing: "g", near }], env));
   expect(moved.after.byId.get("g")?.x).toBe(1_060);
 });
 
@@ -141,5 +180,5 @@ it("a frame's place is decided by the frames it kept clear of", () => {
   const all = ["b", "f", "g"];
   expect(read(adding(board, { things: [{ ref: "n", kind: "frame" }] }, env))).toEqual(all);
   expect(read(adding(board, { things: [{ ref: "n", kind: "frame", near }] }, env))).toEqual(all);
-  expect(read(moving(board, { thing: "g", near }, env))).toEqual(all);
+  expect(read(changing(board, [{ thing: "g", near }], env))).toEqual(all);
 });
