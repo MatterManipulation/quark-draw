@@ -104,9 +104,9 @@ it("says the board's name, its selection, a line per thing and per arrow, labels
       thing({ id: "gone", type: "rectangle", index: "a9", isDeleted: true }),
     ),
   );
-  expect(outline(board, "Launch plan", ["api", "api-label", "nowhere"])).toBe(
+  expect(outline(board, { id: "b1", title: "Launch plan" }, ["api", "api-label", "nowhere"])).toBe(
     [
-      'Board "Launch plan": 7 things.',
+      'Board "Launch plan" (b1): 7 things.',
       "Selected: api",
       'f1 frame "Launch" at -20,-20 size 700x300',
       'api box "API\\ngateway" at 10,21 size 200x80 in f1',
@@ -133,7 +133,7 @@ it("pages a board past the answer's bound at whole lines, and goes on from where
   const seen: string[] = [];
   let from: string | undefined;
   for (let page = 0; page < 10; page++) {
-    const text = outline(board, "Big", [], from) as string;
+    const text = outline(board, { id: "b2", title: "Big" }, [], from) as string;
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(OUTLINE_BYTES + 200);
     const lines = text.split("\n");
     const more = /^More: read the outline again with from "(.+)"\.$/.exec(lines.at(-1) ?? "");
@@ -147,7 +147,7 @@ it("pages a board past the answer's bound at whole lines, and goes on from where
   expect(from).toBeDefined();
   expect(seen).toEqual(many.map((_, at) => `t${at}`));
   // An id no longer on the board answers nothing to page from.
-  expect(outline(board, "Big", [], "nowhere")).toBeUndefined();
+  expect(outline(board, { id: "b2", title: "Big" }, [], "nowhere")).toBeUndefined();
 });
 
 it("names each thing by the shortest start of its id no other has, all of it where another goes on from it", () => {
@@ -160,7 +160,7 @@ it("names each thing by the shortest start of its id no other has, all of it whe
       thing({ id: "wxyz9999", type: "rectangle", isDeleted: true }),
     ),
   );
-  const lines = (outline(board, "Ids", ["abcdefxy"]) as string).split("\n");
+  const lines = (outline(board, { id: "b3", title: "Ids" }, ["abcdefxy"]) as string).split("\n");
   expect(lines[1]).toBe("Selected: abcdefx");
   expect(lines.slice(2).map((line) => line.split(" ")[0])).toEqual([
     "abcd",
@@ -185,7 +185,7 @@ it("says a thing's colours by the names edit takes, and nothing for a new thing'
       [100, 50],
     ];
     const one = thing({ id: "it", type, backgroundColor, strokeColor, points, containerId: null });
-    return outline(boardOf(texts(one)), "Colours", [])
+    return outline(boardOf(texts(one)), { id: "b4", title: "Colours" }, [])
       ?.split("\n")[2]
       ?.replace(/^it \w+ (at 0,0 size 100x50|\(0,0\) -> \(100,50\))/, "");
   };

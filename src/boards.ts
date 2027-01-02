@@ -12,7 +12,14 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import { type Board, BoardChanged, BoardGone, type Boards, StoreFailed } from "./service.js";
+import {
+  type Board,
+  BoardAmbiguous,
+  BoardChanged,
+  BoardGone,
+  type Boards,
+  StoreFailed,
+} from "./service.js";
 import type { Store } from "./store.js";
 
 /** A board held in another quark, drawn there by the view of this kind. */
@@ -42,12 +49,26 @@ export const boardsOf = (
   lane: Lane,
   ended: (board: string) => Effect.Effect<void>,
 ) => {
-  /** The board by its id, as the list holds it: what a handler and a
-   * describer both look a board up by. */
+  /** The board by its id, as the list holds it. */
   const boardOf = (id: string) =>
     Effect.flatMap(state.get, ({ boards }) => {
       const found = boards.find((board) => board.id === id);
       return found ? Effect.succeed(found) : Effect.fail(new BoardGone());
+    });
+
+  /** The board an agent names, by its id or else its title, whatever its case
+   * and outer spaces: what a handler and a describer both look a board up by. */
+  const named = (board: string) =>
+    Effect.gen(function* () {
+      const { boards } = yield* state.get;
+      const name = board.trim().toLowerCase();
+      const byId = boards.find(({ id }) => id === name);
+      const found = byId ? [byId] : boards.filter(({ title }) => title.toLowerCase() === name);
+      const [one] = found;
+      if (!one) return yield* new BoardGone({ board });
+      if (found.length > 1)
+        return yield* new BoardAmbiguous({ boards: found.map(({ id, at }) => ({ id, at })) });
+      return one;
     });
 
   /** Puts the board's row where the list orders it (newest first), or takes
@@ -70,6 +91,23 @@ export const boardsOf = (
       return row;
     });
 
+  /** Deletes the board and everything on it, unless its title is no longer `title`. */
+  const deleted = (board: string, title: string) =>
+    lane(
+      Effect.gen(function* () {
+        yield* store.transact((): Result.Result<void, BoardGone | BoardChanged> => {
+          const found = store.board(board);
+          if (!found) return Result.fail(new BoardGone());
+          if (found.title !== title) return Result.fail(new BoardChanged());
+          store.deleteBoard(board);
+          return Result.succeed(undefined);
+        });
+        yield* publish(board);
+        yield* ended(board);
+        yield* Gluons.changed(HELD_BOARD, board);
+      }),
+    );
+
   const handlers = {
     state,
     list: () => Effect.map(state.get, ({ boards }) => boards),
@@ -91,8 +129,8 @@ export const boardsOf = (
       );
       return board;
     }),
-    rename: Effect.fn(function* ({ board, title }) {
-      const { title: was } = yield* boardOf(board);
+    rename: Effect.fn(function* ({ board: name, title }) {
+      const { id: board, title: was } = yield* named(name);
       const at = yield* now;
       yield* lane(
         Effect.gen(function* () {
@@ -108,35 +146,22 @@ export const boardsOf = (
       return `Renamed “${was}” to “${title.trim()}”.`;
     }),
     remove: Effect.fn(function* ({ board }) {
-      const { title } = yield* boardOf(board);
+      const { id, title } = yield* named(board);
       yield* Person.confirm({
         title: `Delete “${title}”?`,
         summary: "Everything on it is deleted with it.",
         confirmLabel: "Delete",
         danger: true,
       });
-      // The transaction checks the name shown on the card before deleting.
-      yield* lane(
-        Effect.gen(function* () {
-          yield* store.transact((): Result.Result<void, BoardGone | BoardChanged> => {
-            const found = store.board(board);
-            if (!found) return Result.fail(new BoardGone());
-            if (found.title !== title) return Result.fail(new BoardChanged());
-            store.deleteBoard(board);
-            return Result.succeed(undefined);
-          });
-          yield* publish(board);
-          yield* ended(board);
-          yield* Gluons.changed(HELD_BOARD, board);
-        }),
-      );
+      // Only under the name shown on the card.
+      yield* deleted(id, title);
       return `Deleted “${title}” and everything on it.`;
     }),
   } satisfies Handlers<typeof Boards, Call | Person | GluonChanges>;
 
   const describe = {
     rename: ({ board, title }: { readonly board: string; readonly title: string }) =>
-      Effect.map(boardOf(board), (found) => callLine`Rename ${found.title} to ${title.trim()}`),
+      Effect.map(named(board), (found) => callLine`Rename ${found.title} to ${title.trim()}`),
   };
 
   const gluon = {
@@ -158,5 +183,5 @@ export const boardsOf = (
       }),
   } satisfies Handlers<typeof BoardGluon>;
 
-  return { handlers, describe, gluon, boardOf, publish };
+  return { handlers, describe, gluon, boardOf, named, deleted, publish };
 };

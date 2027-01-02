@@ -130,13 +130,13 @@ export const lineOf = (element: ExcalidrawElement, board: Board) =>
     ? arrowLine(element as ExcalidrawArrowElement, board)
     : thingLine(element, board);
 
-/** The board as an agent reads it: its name and what is selected, then a
+/** The board as an agent reads it: its name, id and what is selected, then a
  * line per thing in the board's order, then a line per arrow. Past
  * `OUTLINE_BYTES` it stops at a whole line and says where to go on; `from`
  * goes on from that thing. Answers nothing for a `from` no longer there. */
 export const outline = (
   board: Board,
-  title: string,
+  { id, title }: { readonly id: string; readonly title: string },
   selected: readonly string[],
   from?: string,
 ): string | undefined => {
@@ -151,16 +151,14 @@ export const outline = (
   const shown = selected.filter(
     (id) => board.byId.has(id) && !isLabel(board.byId.get(id) as ExcalidrawElement),
   );
+  const name = `Board ${JSON.stringify(title)} (${id})`;
   const head = [
-    `Board ${JSON.stringify(title)}: ${ordered.length} thing${ordered.length === 1 ? "" : "s"}.`,
+    `${name}: ${ordered.length} thing${ordered.length === 1 ? "" : "s"}.`,
     shown.length
       ? `Selected: ${shown.map((id) => shortOf(board, id)).join(" ")}`
       : "Nothing selected.",
   ];
-  const out =
-    from === undefined
-      ? head
-      : [`Board ${JSON.stringify(title)}, from ${shortOf(board, first?.id ?? from)}:`];
+  const out = from === undefined ? head : [`${name}, from ${shortOf(board, first?.id ?? from)}:`];
   let bytes = Buffer.byteLength(out.join("\n"));
   for (let index = start; index < ordered.length; index++) {
     const element = ordered[index] as ExcalidrawElement;

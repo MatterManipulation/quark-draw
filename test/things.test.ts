@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
 import { randomId, reseed } from "@excalidraw/common";
 import { runQuark, startQuark } from "@matter/testing";
+import Database from "better-sqlite3";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -13,6 +14,7 @@ import * as SchemaAST from "effect/SchemaAST";
 import * as TestClock from "effect/testing/TestClock";
 import draw from "../src/index.js";
 import { BoardScene, Boards, Changes, OneChange, Page, Things } from "../src/service.js";
+import { STORE_FILE } from "../src/store.js";
 
 /** The page's stand-in: a width per character that varies by character, so
  * it is no count of characters, scaled by the font's size. */
@@ -341,6 +343,77 @@ it.effect("show asks the board's windows to go to things, and says when none sho
   }),
 );
 
+it.effect("add with a title makes the board it draws on, and answers its id", () =>
+  Effect.gen(function* () {
+    const quark = yield* startQuark(draw);
+    const things = ["a", "b", "c"].map((ref) => ({ ref, kind: "box" as const }));
+    const drawing = { title: " Launch plan ", things };
+    expect(yield* quark.agent.describe(Things.add, drawing)).toBe(
+      "Add 3 boxes to a new board, Launch plan",
+    );
+    const { board, made } = yield* quark.agent.call(Things.add, drawing);
+    expect(Object.keys(made)).toEqual(["a", "b", "c"]);
+    expect(yield* quark.call(Boards.list)).toMatchObject([
+      { id: board, title: "Launch plan", things: 3 },
+    ]);
+    // On a board already there, the answer holds no board.
+    const more = { board: "Launch plan", things: [{ ref: "d", kind: "box" as const }] };
+    expect(yield* quark.agent.call(Things.add, more)).not.toHaveProperty("board");
+    // A title alone makes an empty board.
+    expect(yield* quark.agent.describe(Things.add, { title: "Hiring" })).toBe(
+      "Make an empty board, Hiring",
+    );
+    const empty = yield* quark.agent.call(Things.add, { title: "Hiring" });
+    expect(empty).toMatchObject({ made: {}, arrows: [], elements: [] });
+    expect((yield* quark.call(Boards.list)).find(({ id }) => id === empty.board)).toMatchObject({
+      title: "Hiring",
+      things: 0,
+    });
+  }),
+);
+
+it.effect("add with a title that fails leaves no board", () =>
+  Effect.gen(function* () {
+    const quark = yield* startQuark(draw);
+    const title = "Launch plan";
+    // Refused before the board is made.
+    expect(
+      yield* Effect.flip(
+        quark.agent.call(Things.add, { title, arrows: [{ from: "here", to: "there" }] }),
+      ),
+    ).toMatchObject({ _tag: "THING_GONE" });
+    expect(yield* quark.call(Boards.list)).toEqual([]);
+    // Refused as it is written, the board already made.
+    const db = yield* Effect.acquireRelease(
+      Effect.sync(() => new Database(join(quark.dataDir, STORE_FILE))),
+      (db) => Effect.sync(() => db.close()),
+    );
+    db.exec(`CREATE TRIGGER refuse_write BEFORE INSERT ON things
+      BEGIN SELECT RAISE(ABORT, 'write refused'); END`);
+    expect(
+      yield* Effect.flip(
+        quark.agent.call(Things.add, { title, things: [{ ref: "a", kind: "box" }] }),
+      ),
+    ).toMatchObject({ _tag: "STORE_FAILED" });
+    expect(yield* quark.call(Boards.list)).toEqual([]);
+    yield* quark.restart;
+    expect(yield* quark.call(Boards.list)).toEqual([]);
+  }),
+);
+
+it.effect("add takes a board or a title, and says so when given both or neither", () =>
+  Effect.gen(function* () {
+    const { quark, board } = yield* launch;
+    const things = [{ ref: "a", kind: "box" as const }];
+    for (const input of [{ things }, { board, title: "Hiring", things }])
+      expect(yield* Effect.flip(quark.agent.call(Things.add, input))).toMatchObject({
+        _tag: "ONE_BOARD_NEEDED",
+        message: "Give either a board to draw on or the title of a new one.",
+      });
+    expect(yield* quark.call(Boards.list)).toMatchObject([{ id: board, things: 0 }]);
+  }),
+);
+
 it.effect("edit and erase change the board as the window would", () =>
   Effect.gen(function* () {
     const { quark, board, scene } = yield* launch;
@@ -621,7 +694,7 @@ it.effect("the start of an id stands for it in every call, unless it fits two th
       `${box.id} box at 0,0 size 200x80`,
     ]);
     expect((yield* read("Qw7z")).split("\n").slice(0, 2)).toEqual([
-      'Board "Launch plan", from Qw7z:',
+      `Board "Launch plan" (${board}), from Qw7z:`,
       "Qw7z box at 3000,0 size 200x80",
     ]);
 

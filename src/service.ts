@@ -7,8 +7,24 @@ import * as Schema from "effect/Schema";
 import { FULL } from "../ui/live-items.js";
 
 export class BoardGone extends CodedError<BoardGone>()("BOARD_GONE", {
-  message: "This board was deleted.",
-  agentGuidance: "List the boards again: this one no longer exists.",
+  /** The id or title asked for, when no board has it. */
+  fields: { board: Schema.optionalKey(Schema.String) },
+  message: ({ board }) =>
+    board === undefined ? "This board was deleted." : "No board has that id or title.",
+  agentGuidance: "List the boards for the ones there are.",
+}) {}
+
+export class BoardAmbiguous extends CodedError<BoardAmbiguous>()("BOARD_AMBIGUOUS", {
+  /** Each board of that title, newest first: `at` is when it last changed. */
+  fields: { boards: Schema.Array(Schema.Struct({ id: Schema.String, at: Schema.String })) },
+  message: ({ boards }) => `${boards.length} boards have that title.`,
+  agentGuidance: "Call again with the `id` of the one meant; `at` is when each last changed.",
+}) {}
+
+export class OneBoardNeeded extends CodedError<OneBoardNeeded>()("ONE_BOARD_NEEDED", {
+  message: "Give either a board to draw on or the title of a new one.",
+  agentGuidance:
+    "Nothing was written. Call again with `board` (a board's id or title) or `title` (makes a new board), not both.",
 }) {}
 
 export class BoardNotOpen extends CodedError<BoardNotOpen>()("BOARD_NOT_OPEN", {
@@ -102,6 +118,10 @@ export class PageUnanswered extends CodedError<PageUnanswered>()("PAGE_UNANSWERE
 
 /** A board's own id, made by the backend. */
 export const BoardId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/));
+/** A board as an agent names it, which the boards look up (`boards.ts`). */
+const BoardRef = Schema.String.check(Schema.isMinLength(1), Schema.isMaxCodePoints(256)).annotate({
+  description: "Its id or title.",
+});
 /** What a person or an agent may call a board. */
 export const Title = Schema.String.check(
   Schema.isPattern(/\S/),
@@ -158,15 +178,11 @@ export const Boards = defineService("boards", {
     input: { title: Schema.optionalKey(Title) },
     output: Board,
     errors: [StoreFailed],
-    tool: {
-      title: "New board",
-      description: "Makes an empty board, named `title` if given, and answers with it.",
-    },
   },
   rename: {
-    input: { board: BoardId, title: Title },
+    input: { board: BoardRef, title: Title },
     output: Schema.String,
-    errors: [BoardGone, StoreFailed],
+    errors: [BoardGone, BoardAmbiguous, StoreFailed],
     tool: {
       title: "Rename a board",
       description: "Names board `board` `title`.",
@@ -174,9 +190,9 @@ export const Boards = defineService("boards", {
     },
   },
   remove: {
-    input: { board: BoardId },
+    input: { board: BoardRef },
     output: Schema.String,
-    errors: [BoardGone, BoardChanged, StoreFailed],
+    errors: [BoardGone, BoardAmbiguous, BoardChanged, StoreFailed],
     tool: {
       title: "Delete a board",
       description: "Deletes board `board` and everything on it, once the person approves.",
@@ -396,13 +412,13 @@ export const Changes = Schema.Array(OneChange)
 export const Things = defineService("things", {
   outline: {
     input: {
-      board: BoardId,
+      board: BoardRef,
       from: Schema.optionalKey(ThingId).annotate({
         description: "Go on from this id, as a long outline's last line says.",
       }),
     },
     output: Schema.String,
-    errors: [BoardGone, ThingGone],
+    errors: [BoardGone, BoardAmbiguous, ThingGone],
     tool: {
       title: "Read a board",
       description:
@@ -412,13 +428,13 @@ export const Things = defineService("things", {
   },
   look: {
     input: {
-      board: BoardId,
+      board: BoardRef,
       things: Schema.optionalKey(
         Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
       ).annotate({ description: "Ids to look around; the whole board without." }),
     },
     output: Schema.String,
-    errors: [BoardGone, ThingGone, PageUnanswered],
+    errors: [BoardGone, BoardAmbiguous, ThingGone, PageUnanswered],
     tool: {
       title: "Look at a board",
       description:
@@ -428,13 +444,13 @@ export const Things = defineService("things", {
   },
   show: {
     input: {
-      board: BoardId,
+      board: BoardRef,
       things: Schema.optionalKey(
         Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
       ).annotate({ description: "Ids to bring into view; the whole board without." }),
     },
     output: Schema.String,
-    errors: [BoardGone, ThingGone, BoardNotOpen],
+    errors: [BoardGone, BoardAmbiguous, ThingGone, BoardNotOpen],
     tool: {
       title: "Show things to the person",
       description:
@@ -446,7 +462,10 @@ export const Things = defineService("things", {
   },
   add: {
     input: {
-      board: BoardId,
+      board: Schema.optionalKey(BoardRef),
+      title: Schema.optionalKey(Title).annotate({
+        description: "Instead of `board`: makes a board of this title and draws on it.",
+      }),
       things: Schema.optionalKey(
         Schema.Array(NewThing).check(
           Schema.isMaxLength(ADD_MOST),
@@ -460,12 +479,16 @@ export const Things = defineService("things", {
       elements: Schema.optionalKey(Schema.Array(RawElement).check(Schema.isMaxLength(ADD_MOST))),
     },
     output: Schema.Struct({
+      /** The new board's id, when `title` made one. */
+      board: Schema.optionalKey(BoardId),
       made: Schema.Record(Schema.String, Schema.String),
       arrows: Schema.Array(Schema.String),
       elements: Schema.Array(Schema.String),
     }),
     errors: [
       BoardGone,
+      BoardAmbiguous,
+      OneBoardNeeded,
       ThingGone,
       ElementMalformed,
       ThingChanged,
@@ -478,18 +501,19 @@ export const Things = defineService("things", {
     tool: {
       title: "Draw on a board",
       description:
-        "Adds things (live items too) and arrows between them or what is there, and `elements` (lines, pen strokes, any style); answers new ids by `ref`. Give `at` for an exact place, `near` to go beside a thing, or neither for free space.",
+        "Adds things, live items, arrows and `elements` (lines, pen strokes, any style) to `board`, or to a new one called `title`; answers new ids by `ref`. Give `at` for an exact place, `near` to go beside a thing, or neither for free space.",
       describes: true,
     },
   },
   edit: {
     input: {
-      board: BoardId,
+      board: BoardRef,
       changes: Changes,
     },
     output: Schema.String,
     errors: [
       BoardGone,
+      BoardAmbiguous,
       ThingGone,
       TakesNoText,
       TakesNoColor,
@@ -509,11 +533,19 @@ export const Things = defineService("things", {
   },
   erase: {
     input: {
-      board: BoardId,
+      board: BoardRef,
       things: Schema.Array(ThingId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_MOST)),
     },
     output: Schema.String,
-    errors: [BoardGone, ThingGone, ThingChanged, ThingTooLarge, BoardFull, StoreFailed],
+    errors: [
+      BoardGone,
+      BoardAmbiguous,
+      ThingGone,
+      ThingChanged,
+      ThingTooLarge,
+      BoardFull,
+      StoreFailed,
+    ],
     tool: {
       title: "Remove things",
       description:
