@@ -486,14 +486,16 @@ it.effect("the start of an id stands for it in every call, unless it fits two th
     const read = (from?: string) =>
       quark.agent.call(Things.outline, { board, ...(from ? { from } : {}) });
     expect((yield* read()).split("\n").slice(2)).toEqual([
-      "Kp3x1 box at 1000,0 size 200x80",
-      "Kp3x2 box at 2000,0 size 200x80",
-      "Qw7z box at 3000,0 size 200x80",
-      `${box.id} box at 0,0 size 200x80`,
+      "A box without a size is 200x80.",
+      "Kp3x1 box at 1000,0",
+      "Kp3x2 box at 2000,0",
+      "Qw7z box at 3000,0",
+      `${box.id} box at 0,0`,
     ]);
-    expect((yield* read("Qw7z")).split("\n").slice(0, 2)).toEqual([
+    expect((yield* read("Qw7z")).split("\n").slice(0, 3)).toEqual([
       'Board "Launch plan", from Qw7z:',
-      "Qw7z box at 3000,0 size 200x80",
+      "A box without a size is 200x80.",
+      "Qw7z box at 3000,0",
     ]);
 
     // A ref of the call wins over the start of an id; a start goes where an id does.
