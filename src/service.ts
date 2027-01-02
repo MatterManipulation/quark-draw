@@ -312,7 +312,8 @@ const ThingFields = Schema.Struct({
   }),
   kind: Schema.optionalKey(Schema.Literals(KINDS)),
   item: Schema.optionalKey(Item).annotate({
-    description: "A live item as `matter_gluons` names it: its quark's `id`, its `kind` and `id`.",
+    description:
+      "A live item as `matter_gluons` names it (its quark's `id`, its `kind` and `id`), without text or colour.",
   }),
   text: Schema.optionalKey(Words).annotate({ description: "Its label; a frame's name." }),
   at: Schema.optionalKey(At),
@@ -389,7 +390,7 @@ export const Things = defineService("things", {
   look: {
     input: {
       board: BoardId,
-      things: Schema.optionalKey(Ids),
+      things: Schema.optionalKey(Ids).annotate({ description: "Ids; the whole board without." }),
     },
     output: Schema.String,
     errors: [BoardGone, ThingGone, PageUnanswered],
@@ -403,7 +404,7 @@ export const Things = defineService("things", {
   show: {
     input: {
       board: BoardId,
-      things: Schema.optionalKey(Ids),
+      things: Schema.optionalKey(Ids).annotate({ description: "Ids; the whole board without." }),
     },
     output: Schema.String,
     errors: [BoardGone, ThingGone, BoardNotOpen],
