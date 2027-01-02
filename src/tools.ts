@@ -184,6 +184,7 @@ export const thingsOf = (
       );
       if (on.id !== undefined) return yield* commit(on.id, change);
       // The board and what is drawn on it, or neither.
+      if (!storedOf(change.things)) return yield* new ThingTooLarge();
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
           const made = yield* boards.handlers.create({ title: on.title });
