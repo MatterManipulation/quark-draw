@@ -1,9 +1,5 @@
 # Changes
 
-## Unreleased
-
-- An arrow between two things that lay on each other joins them again once they part, rather than staying behind with no length.
-
 ## 0.2.0
 
 - An agent adding many things to a big board no longer holds it up: 200 boxes on a board of 5,000 things go in about 0.15 seconds, where they took 1.5.
