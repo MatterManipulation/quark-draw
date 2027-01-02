@@ -296,21 +296,30 @@ const boxOf = (element: ExcalidrawElement): Box => ({
 const overlaps = (a: Box, b: Box, gap: number) =>
   a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
-/** What of `elements` a placed thing must stay clear of: not labels or
- * arrows, which go around them, nor frames, which hold things. */
-const obstacles = (elements: readonly Element[], apart: ReadonlySet<string>, looked: Looked) =>
+/** What a placed thing may have to stay clear of. A frame holds things, so
+ * only another frame, or what goes to free space, stays clear of one. */
+interface Obstacle extends Box {
+  readonly frame: boolean;
+}
+/** The obstacles among `elements`: not labels or arrows, which go around them. */
+const obstacles = (
+  elements: readonly Element[],
+  apart: ReadonlySet<string>,
+  looked: Looked,
+): Obstacle[] =>
   elements
     .filter(
       (element) =>
-        !apart.has(element.id) &&
-        !isBoundToContainer(element) &&
-        !isLinearElement(element) &&
-        !isFrameLikeElement(element),
+        !apart.has(element.id) && !isBoundToContainer(element) && !isLinearElement(element),
     )
     .map((element) => {
       looked.add(element.id);
-      return boxOf(element);
+      return { ...boxOf(element), frame: isFrameLikeElement(element) };
     });
+
+/** What `thing` stays clear of beside another: a frame only if it is one. */
+const clearBeside = (thing: Element, all: readonly Obstacle[]) =>
+  isFrameLikeElement(thing) ? all : all.filter(({ frame }) => !frame);
 
 /** Where `size` goes on `side` of `of`: beside it, centred on it, then on
  * along that side to the first place clear of everything else. */
@@ -738,7 +747,7 @@ export const adding = (
     const at = spec.at
       ? cornerOf(scene, thing, spec.at)
       : near && of
-        ? beside(boxOf(of), near.side, size, clear())
+        ? beside(boxOf(of), near.side, size, clearBeside(thing, clear()))
         : freeSpot(clear());
     shift(scene, thing, at.x - thing.x, at.y - thing.y);
     placed.add(spec.ref);
@@ -1132,7 +1141,7 @@ export const moving = (
           boxOf((of as Result.Success<Element, never>).success),
           (input.near as { side: Side }).side,
           { w: thing.width, h: thing.height },
-          obstacles(scene.getNonDeletedElements(), held, looked),
+          clearBeside(thing, obstacles(scene.getNonDeletedElements(), held, looked)),
         );
     for (const each of shift(scene, thing, at.x - thing.x, at.y - thing.y)) moved.add(each);
     if (isArrowElement(thing))
