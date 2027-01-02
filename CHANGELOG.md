@@ -1,9 +1,5 @@
 # Changes
 
-## Unreleased
-
-- Frames an agent adds without saying where no longer land on top of each other, and what it adds to free space no longer lands on a frame.
-
 ## 0.2.0
 
 - An agent adding many things to a big board no longer holds it up: 200 boxes on a board of 5,000 things go in about 0.15 seconds, where they took 1.5.
