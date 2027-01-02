@@ -9,7 +9,7 @@ A board is shared: the person sees each change as you make it, and moves and fix
 
 **Read first, every time.** `matter_draw_outline({board})` gives each thing's id, kind, text, place and size, the frame holding it, each arrow's ends, and what the person has selected. "This one" or "these two" usually means the selection. The person may have changed the board since your last read, so read again before acting on old ids.
 
-**Act in a few calls.** `matter_draw_add` makes several things and the arrows between them at once. Give each new thing a `ref` (up to 32 ASCII characters) and join refs or existing ids with `arrows` (each may carry `text`, and a `fontSize` for it). One call takes up to 200 each of `things`, `arrows` and `elements`, and `erase` up to 200 ids: draw a whole board in a call or two. Use `edit` for text, its size and alignment, and colour (`stroke`, `fill`), `move` to place, resize or turn (`angle`), and `erase` to remove (arrows attached to a removed thing go with it; it answers how many things and arrows went).
+**Act in a few calls.** `matter_draw_add` makes several things and the arrows between them at once. Give each new thing a `ref` (up to 32 ASCII characters) and join refs or existing ids with `arrows` (each may carry `text`, and a `fontSize` for it). One call takes up to 200 each of `things`, `arrows` and `elements`, `edit` 200 `changes` and `erase` 200 ids: draw or tidy a whole board in a call or two. Use `edit` for text, its size and alignment, colour (`stroke`, `fill`), place, size and turn (`angle`), and `erase` to remove (arrows attached to a removed thing go with it; it answers how many things and arrows went).
 
 **Place with intent.** Give `at` when the layout matters, as a person would: its top left, or its middle with `"center": true` (centre a title or caption that way, as you can't measure text), and `near` when something just belongs beside another thing. Give neither when you don't care: Draw puts it in free space. Leave sizes alone unless asked: boxes grow to fit their text, measured in the real hand-drawn font. `fontSize` (16, 20 by default, 28, 36: the editor's S, M, L, XL) and `textAlign` (`"left"`, `"center"`, `"right"`) size and align a text's or label's words (not a frame's name), on `things` and with `edit`; a label re-wraps and its shape re-fits.
 
@@ -29,7 +29,7 @@ A board is shared: the person sees each change as you make it, and moves and fix
 
 A live item is another quark's thing held on the board and drawn live by its owner: a terminal, a browser tab, a PDF, a Code thread. Find it with `matter_gluons`, which answers `{quark: {id, …}, gluons: [{kind, id, title}]}`, and put it in `add`'s `things` as `{"ref": "term", "item": {"quark": <quark.id>, "kind": <kind>, "id": <id>}}`, with `at` and `near` as any thing. A tile takes its item's shape: 480 wide unless you give `size.w`, and as tall as its owner's picture of it once a window draws it (a terminal about 480×282, a PDF 480×444), whatever `size.h` says. Its tile's id comes back by `ref`, and `near` and `arrows` in the same call can name it, so "my terminal and that PDF next to the plan" is one call.
 
-- An item is on a board once: naming one already there answers its tile's id and moves nothing (`move` it). A board holds at most 24 (`LIVE_ITEMS_FULL`).
+- An item is on a board once: naming one already there answers its tile's id and moves nothing (`edit` it). A board holds at most 24 (`LIVE_ITEMS_FULL`).
 - The outline names a tile by its title, kind and owner: `item "Home" (terminal-session of Terminal)`.
 - A tile is moved, sized (it keeps its shape), joined by arrows and erased as any thing; erasing takes it off the board, and the item stays its owner's. It has no text or colour and never turns.
 - Holding it grants nothing: use the item through its own quark's tools.
@@ -91,5 +91,5 @@ A name in `edit`'s `fill` (or `add`'s `color` on a shape) takes the fill shade; 
  "points": [[0, 0], [40, 3], [90, 4], [140, 2], [180, 6]]}
 ```
 
-**Turning and recolouring.** `move` with `angle` turns a thing to that angle (radians, absolute; the outline says each thing's turn), and its label and arrows follow; frames and live items stay upright. `edit` with `stroke` or `fill` recolours it: `stroke` is a shape's outline and its label's ink, or a text's, line's or arrow's colour; `fill` is inside a shape or note. A text, an arrow or a frame has no fill.
+**Turning and recolouring.** `edit` with `angle` turns a thing to that angle (radians, absolute; the outline says each thing's turn), and its label and arrows follow; frames and live items stay upright. `stroke` or `fill` recolours it: `stroke` is a shape's outline and its label's ink, or a text's, line's or arrow's colour; `fill` is inside a shape or note. A text, an arrow or a frame has no fill.
 
