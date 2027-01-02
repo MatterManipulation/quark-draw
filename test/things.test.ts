@@ -580,14 +580,15 @@ it.effect("a picture the page draws reaches the agent attached, of the region as
 
 it.effect("a picture is as large as the board, enlarged when small and reduced when big", () =>
   Effect.gen(function* () {
-    const { quark, board } = yield* launch;
+    const quark = yield* runQuark({ folder: join(import.meta.dirname, "..") });
+    const { id: board } = yield* quark.call(Boards.create, { title: "Launch plan" });
     const scales: number[] = [];
     for (const [index, x] of [0, 300, 1000, 6000].entries()) {
       yield* quark.agent.call(Things.add, {
         board,
         things: [{ ref: "box", kind: "box", at: { x, y: 0 }, size: { w: 200, h: 80 } }],
       });
-      const looking = yield* Effect.forkScoped(quark.agent.call(Things.look, { board }));
+      const looking = yield* Effect.forkScoped(quark.agent.mcp("matter_draw_look", { board }));
       const { pictures } = yield* quark.until(Page.asks, (state) => state.pictures.length > 0);
       const [ask] = pictures;
       yield* quark.call(Page.drew, { ask: ask?.id as string, png: PIXEL });
