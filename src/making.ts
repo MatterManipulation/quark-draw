@@ -677,6 +677,12 @@ const arrowBetween = (
   return text ? [arrow, label(arrow, text, scene, env, { fontSize })] : [arrow];
 };
 
+/** Why an arrow, named by `where`, can't end at `thing`. */
+const doesNotBind = (where: string, thing: Element) =>
+  new ElementMalformed({
+    problem: `${where}: an arrow doesn't bind to ${thing.type === "arrow" ? "an" : "a"} ${thing.type}. End one beside it instead, as an element with no binding there.`,
+  });
+
 /** `arrow` bound at both ends, as a person draws one between two things. */
 const joinEnds = (
   scene: Scene,
@@ -851,10 +857,7 @@ export const adding = (
       if (Result.isFailure(found)) return Result.fail(found.failure);
       const thing = found.success;
       looked.add(thing.id);
-      if (!isBindableElement(thing))
-        return Result.fail(
-          new ElementMalformed({ problem: `${where}: an arrow doesn't bind to a ${thing.type}.` }),
-        );
+      if (!isBindableElement(thing)) return Result.fail(doesNotBind(where, thing));
       bindBindingElement(
         element as NonDeleted<ExcalidrawArrowElement>,
         thing as NonDeleted<ExcalidrawBindableElement>,
@@ -875,16 +878,17 @@ export const adding = (
     const done = drawText(each, find, scene, env);
     if (Result.isFailure(done)) return Result.fail(done.failure);
   }
-  // Both ends of every arrow are read, whether or not they hold it: where
-  // an end lies places the arrow.
   const joined: { line: ReturnType<typeof arrowBetween>; from: Element; to: Element }[] = [];
-  for (const arrow of input.arrows ?? []) {
+  for (const [index, arrow] of (input.arrows ?? []).entries()) {
     const from = find(arrow.from);
     if (Result.isFailure(from)) return Result.fail(from.failure);
     const to = find(arrow.to);
     if (Result.isFailure(to)) return Result.fail(to.failure);
-    looked.add(from.success.id);
-    looked.add(to.success.id);
+    for (const end of [from.success, to.success])
+      if (!isBindableElement(end))
+        return Result.fail(
+          doesNotBind(`Arrow ${index + 1} ("${arrow.from}" to "${arrow.to}")`, end),
+        );
     joined.push({
       line: arrowBetween(scene, from.success, to.success, arrow, env),
       from: from.success,

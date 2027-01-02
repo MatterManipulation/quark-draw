@@ -88,12 +88,12 @@ export class DoesNotTurn extends CodedError<DoesNotTurn>()("DOES_NOT_TURN", {
   agentGuidance: "Frames, live items and elbow arrows stay upright: turn what is in it instead.",
 }) {}
 
-/** One of an agent's raw elements the editor wouldn't take as written. */
+/** One of an agent's raw elements or arrows the editor wouldn't take as written. */
 export class ElementMalformed extends CodedError<ElementMalformed>()("ELEMENT_MALFORMED", {
-  /** Which element, and what is wrong with it, in one plain line. */
+  /** Which one, and what is wrong with it, in one plain line. */
   fields: { problem: Schema.String },
   message: ({ problem }) => problem,
-  agentGuidance: "Nothing was written. Fix that element as the draw skill shows, then add again.",
+  agentGuidance: "Nothing was written. Fix that as the draw skill shows, then add again.",
 }) {}
 
 /** A thing an agent's change made past what one stored thing holds. */
@@ -287,7 +287,10 @@ export const COLORS = [
 // one of the author's own isn't published.
 const Color = Schema.String.check(
   Schema.makeFilter(
-    (color) => (COLORS as readonly string[]).includes(color) || normalizeInputColor(color) !== null,
+    (color) =>
+      (COLORS as readonly string[]).includes(color) ||
+      normalizeInputColor(color) !== null ||
+      `"${color.slice(0, 64)}" is not a colour Draw knows: give a palette name (${COLORS.join(", ")}) or a CSS colour`,
     { description: "a palette name or a colour the editor accepts" },
   ),
   Schema.isMaxCodePoints(64),
@@ -319,14 +322,7 @@ export const NewShape = Schema.Struct({
   }),
   fontSize: Schema.optionalKey(FontSize),
   textAlign: Schema.optionalKey(TextAlign),
-}).check(
-  Schema.makeFilter(
-    (thing) =>
-      (thing.fontSize === undefined && thing.textAlign === undefined) ||
-      (!!thing.text?.trim() && thing.kind !== "frame") ||
-      "`fontSize` and `textAlign` go with `text`, and not on a frame",
-  ),
-);
+});
 export type NewShape = typeof NewShape.Type;
 /** A live item placed on the board: its tile, which its owner draws. It has
  * no text, colour or turn, so none can be given. */
@@ -352,12 +348,7 @@ export const NewArrow = Schema.Struct({
   to: ThingRef,
   text: Schema.optionalKey(Words),
   fontSize: Schema.optionalKey(FontSize),
-}).check(
-  Schema.makeFilter(
-    (arrow) =>
-      arrow.fontSize === undefined || !!arrow.text?.trim() || "`fontSize` goes with `text`",
-  ),
-);
+});
 export type NewArrow = typeof NewArrow.Type;
 /** One of the editor's own elements as JSON, which the editor's code checks
  * and completes (`./elements.ts`). */
@@ -470,7 +461,15 @@ export const Things = defineService("things", {
         Schema.Array(NewThing).check(
           Schema.isMaxLength(ADD_MOST),
           Schema.makeFilter(
-            (things) => new Set(things.map(({ ref }) => ref)).size === things.length,
+            (things) => {
+              const seen = new Set<string>();
+              for (const { ref } of things) {
+                if (seen.has(ref))
+                  return `the ref "${ref}" is used twice: give each thing a ref of its own`;
+                seen.add(ref);
+              }
+              return true;
+            },
             { description: "each `ref` once" },
           ),
         ),

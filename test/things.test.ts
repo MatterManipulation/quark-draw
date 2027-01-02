@@ -1589,7 +1589,7 @@ it.effect("a text's size and alignment are set as the editor's pickers set them"
     expect(labelOf(things, made.risk as string)).toMatchObject({ fontSize: 36, baseFontSize: 36 });
     expect(labelOf(things, made.e as string)).toMatchObject({ fontSize: 16 });
 
-    // An arrow's label takes a size as a thing's does, and none without words.
+    // An arrow's label takes a size as a thing's does.
     const joined = yield* quark.agent.call(Things.add, {
       board,
       arrows: [{ from: made.risk as string, to: made.db as string, text: "slows", fontSize: 36 }],
@@ -1597,13 +1597,19 @@ it.effect("a text's size and alignment are set as the editor's pickers set them"
     const said = labelOf(yield* stored(scene), joined.arrows[0] as string) as Text;
     expect(said).toMatchObject({ text: "slows", fontSize: 36 });
     expect(said.width).toBe(widthOf("slows", "36px"));
-    const wordless = yield* Effect.exit(
-      quark.agent.call(Things.add, {
-        board,
-        arrows: [{ from: made.risk as string, to: made.db as string, fontSize: 36 }],
-      }),
-    );
-    expect(wordless._tag).toBe("Failure");
+    // Without words, and on a frame, a size and alignment are let be.
+    const wordless = yield* quark.agent.call(Things.add, {
+      board,
+      things: [
+        { ref: "bare", kind: "box", fontSize: 28, textAlign: "left" },
+        { ref: "f", kind: "frame", text: "Plan", fontSize: 28, textAlign: "left" },
+      ],
+      arrows: [{ from: made.risk as string, to: made.db as string, fontSize: 36 }],
+    });
+    const plain = yield* stored(scene);
+    expect(labelOf(plain, wordless.made.bare as string)).toBeUndefined();
+    expect(plain[wordless.made.f as string]).toMatchObject({ type: "frame", name: "Plan" });
+    expect(labelOf(plain, wordless.arrows[0] as string)).toBeUndefined();
 
     // Larger on the board: its label re-wraps, its box grows and its arrow follows.
     const box = things[made.api as string] as Stored;
@@ -1639,7 +1645,7 @@ it.effect("a text's size and alignment are set as the editor's pickers set them"
     expect(smaller.width).toBe(widthOf("Launch", "16px"));
     expect(smaller.x + smaller.width / 2).toBeCloseTo(middle);
 
-    // A thing with no words takes no size, and a frame's name has none to say.
+    // A thing on the board with no words takes no size.
     expect(
       yield* Effect.flip(
         quark.agent.call(Things.edit, {
@@ -1648,13 +1654,6 @@ it.effect("a text's size and alignment are set as the editor's pickers set them"
         }),
       ),
     ).toMatchObject({ _tag: "TAKES_NO_TEXT" });
-    const framed = yield* Effect.exit(
-      quark.agent.call(Things.add, {
-        board,
-        things: [{ ref: "f", kind: "frame", text: "Plan", fontSize: 28 }],
-      }),
-    );
-    expect(String(framed)).toMatch(/`fontSize` and `textAlign` go with `text`, and not on a frame/);
     expect(
       yield* quark.agent.describe(Things.edit, {
         board,
@@ -1904,45 +1903,128 @@ it.effect("a raw element bound to a thing that moved meanwhile fails THING_CHANG
   }),
 );
 
-it.effect(
-  "an arrow from a thing that can't hold it read that thing: moved meanwhile, it fails",
-  () =>
-    Effect.gen(function* () {
-      const { quark, board, scene } = yield* launch;
-      const standing = yield* standIn(quark);
-      const { made } = yield* quark.agent.call(Things.add, {
-        board,
-        things: [{ ref: "api", kind: "box", text: "API", at: { x: 600, y: 0 } }],
-        elements: [
-          {
-            ref: "road",
-            type: "line",
-            x: 0,
-            y: 0,
-            points: [
-              [0, 0],
-              [200, 0],
-            ],
-          },
-        ],
-      });
-      yield* Fiber.interrupt(standing);
-      const road = made.road as string;
-      const was = yield* stored(scene);
-      expect(
-        yield* whileMoved(
-          { quark, board, scene },
-          road,
-          quark.agent.call(Things.add, {
-            board,
-            arrows: [{ from: road, to: made.api as string, text: "calls" }],
-          }),
-        ),
-      ).toMatchObject({ _tag: "THING_CHANGED" });
-      expect(Object.keys(yield* stored(scene))).toEqual(Object.keys(was));
-    }),
+it.effect("an arrow read the things it joins: one moved meanwhile, it fails", () =>
+  Effect.gen(function* () {
+    const { quark, board, scene } = yield* launch;
+    const standing = yield* standIn(quark);
+    const { made } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [
+        { ref: "api", kind: "box", text: "API", at: { x: 600, y: 0 } },
+        { ref: "road", kind: "box", at: { x: 0, y: 0 } },
+      ],
+    });
+    yield* Fiber.interrupt(standing);
+    const road = made.road as string;
+    const was = yield* stored(scene);
+    expect(
+      yield* whileMoved(
+        { quark, board, scene },
+        road,
+        quark.agent.call(Things.add, {
+          board,
+          arrows: [{ from: road, to: made.api as string, text: "calls" }],
+        }),
+      ),
+    ).toMatchObject({ _tag: "THING_CHANGED" });
+    expect(Object.keys(yield* stored(scene))).toEqual(Object.keys(was));
+  }),
 );
 
 /** A 1×1 PNG. */
 const PIXEL =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+it.effect("an arrow to what no arrow attaches to is refused by name, with nothing written", () =>
+  Effect.gen(function* () {
+    const { quark, board, scene } = yield* launch;
+    const { made, arrows, elements } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [
+        { ref: "a", kind: "box", at: { x: 0, y: 0 } },
+        { ref: "b", kind: "box", at: { x: 600, y: 0 } },
+      ],
+      arrows: [{ from: "a", to: "b" }],
+      elements: [
+        {
+          type: "line",
+          x: 0,
+          y: 300,
+          points: [
+            [0, 0],
+            [100, 0],
+          ],
+        },
+        {
+          type: "freedraw",
+          x: 0,
+          y: 400,
+          points: [
+            [0, 0],
+            [100, 9],
+          ],
+        },
+      ],
+    });
+    const was = yield* stored(scene);
+    const a = made.a as string;
+    for (const [end, type] of [
+      [elements[0], "line"],
+      [elements[1], "freedraw"],
+      [arrows[0], "arrow"],
+    ] as [string, string][])
+      for (const [from, to] of [
+        [a, end],
+        [end, a],
+      ] as [string, string][])
+        expect(
+          yield* Effect.flip(
+            quark.agent.call(Things.add, {
+              board,
+              things: [{ ref: "c", kind: "box" }],
+              arrows: [
+                { from: a, to: "c" },
+                { from, to },
+              ],
+            }),
+          ),
+        ).toMatchObject({
+          _tag: "ELEMENT_MALFORMED",
+          problem: `Arrow 2 ("${from}" to "${to}"): an arrow doesn't bind to ${type === "arrow" ? "an" : "a"} ${type}. End one beside it instead, as an element with no binding there.`,
+        });
+    expect(yield* stored(scene)).toEqual(was);
+  }),
+);
+
+it.effect("a ref used twice and an unknown colour are refused in plain words", () =>
+  Effect.gen(function* () {
+    const { quark, board, scene } = yield* launch;
+    const { made } = yield* quark.agent.call(Things.add, {
+      board,
+      things: [{ ref: "a", kind: "box" }],
+    });
+    const was = yield* stored(scene);
+    const box = { ref: "b", kind: "box" as const };
+    const twice = yield* Effect.exit(
+      quark.agent.call(Things.add, { board, things: [box, { ...box, ref: "c" }, box] }),
+    );
+    expect(String(twice)).toContain('the ref "b" is used twice: give each thing a ref of its own');
+    for (const refused of [
+      yield* Effect.exit(
+        quark.agent.call(Things.edit, {
+          board,
+          changes: [{ thing: made.a as string, fill: "light blue" }],
+        }),
+      ),
+      yield* Effect.exit(
+        quark.agent.call(Things.add, { board, things: [{ ...box, color: "light blue" }] }),
+      ),
+    ]) {
+      expect(String(refused)).toMatch(
+        /"light blue" is not a colour Draw knows: give a palette name \(black, .*\) or a CSS colour/,
+      );
+      expect(String(refused)).not.toContain("<filter>");
+    }
+    expect(yield* stored(scene)).toEqual(was);
+  }),
+);
