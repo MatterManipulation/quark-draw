@@ -70,7 +70,7 @@ const quoted = (text: string) => {
     : JSON.stringify(text);
 };
 
-/** A thing's turn, in the radians `move` takes and in degrees. */
+/** A thing's turn, in the radians `edit` takes and in degrees. */
 const turnedOf = (angle: number) =>
   `turned ${Number(angle.toFixed(4))} rad (${round((angle * 180) / Math.PI)}°)`;
 
@@ -173,14 +173,14 @@ const orderedOf = (board: Board) => {
   ]);
 };
 
-/** The board as an agent reads it: its name, what is selected and what its
+/** The board as an agent reads it: its name, id, what is selected and what its
  * lines leave out, then a line per thing and arrow (`orderedOf`), a frame's
  * indented under it. Past `OUTLINE_BYTES` it stops at a whole line and says
  * where to go on; `from` goes on from that thing, after the line of the frame
  * it is under. Answers nothing for a `from` no longer there. */
 export const outline = (
   board: Board,
-  title: string,
+  { id, title }: { readonly id: string; readonly title: string },
   selected: readonly string[],
   from?: string,
 ): string | undefined => {
@@ -191,16 +191,14 @@ export const outline = (
   const shown = selected.filter(
     (id) => board.byId.has(id) && !isLabel(board.byId.get(id) as ExcalidrawElement),
   );
+  const name = `Board ${JSON.stringify(title)} (${id})`;
   const head = [
-    `Board ${JSON.stringify(title)}: ${ordered.length} thing${ordered.length === 1 ? "" : "s"}.`,
+    `${name}: ${ordered.length} thing${ordered.length === 1 ? "" : "s"}.`,
     shown.length
       ? `Selected: ${shown.map((id) => shortOf(board, id)).join(" ")}`
       : "Nothing selected.",
   ];
-  const out =
-    from === undefined
-      ? head
-      : [`Board ${JSON.stringify(title)}, from ${shortOf(board, first?.id ?? from)}:`];
+  const out = from === undefined ? head : [`${name}, from ${shortOf(board, first?.id ?? from)}:`];
   const leftOut = [
     ...(ordered.some(isUsualBox) ? [`A box without a size is ${SIZES.box.w}x${SIZES.box.h}.`] : []),
     ...(ordered.some((element) => holderOf(element, board))

@@ -105,9 +105,9 @@ it("says the board's name, its selection, a line per thing and per arrow, labels
       thing({ id: "gone", type: "rectangle", index: "a9", isDeleted: true }),
     ),
   );
-  expect(outline(board, "Launch plan", ["api", "api-label", "nowhere"])).toBe(
+  expect(outline(board, { id: "b1", title: "Launch plan" }, ["api", "api-label", "nowhere"])).toBe(
     [
-      'Board "Launch plan": 7 things.',
+      'Board "Launch plan" (b1): 7 things.',
       "Selected: api",
       "A box without a size is 200x80. What a frame holds is indented under it.",
       'f1 frame "Launch" at -20,-20 size 700x300',
@@ -135,7 +135,7 @@ it("pages a board past the answer's bound at whole lines, and goes on from where
   const seen: string[] = [];
   let from: string | undefined;
   for (let page = 0; page < 10; page++) {
-    const text = outline(board, "Big", [], from) as string;
+    const text = outline(board, { id: "b2", title: "Big" }, [], from) as string;
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(OUTLINE_BYTES + 200);
     const lines = text.split("\n");
     const more = /^More: read the outline again with from "(.+)"\.$/.exec(lines.at(-1) ?? "");
@@ -149,7 +149,7 @@ it("pages a board past the answer's bound at whole lines, and goes on from where
   expect(from).toBeDefined();
   expect(seen).toEqual(many.map((_, at) => `t${at}`));
   // An id no longer on the board answers nothing to page from.
-  expect(outline(board, "Big", [], "nowhere")).toBeUndefined();
+  expect(outline(board, { id: "b2", title: "Big" }, [], "nowhere")).toBeUndefined();
 });
 
 const usual = { type: "rectangle", width: 200, height: 80 };
@@ -177,7 +177,7 @@ it("lists what a frame holds under it, things then arrows, and the rest in the b
       thing({ id: "f3", type: "frame", index: "a9", isDeleted: true }),
     ),
   );
-  expect(outline(board, "Frames", [])?.split("\n").slice(2)).toEqual([
+  expect(outline(board, { id: "b9", title: "Frames" }, [])?.split("\n").slice(2)).toEqual([
     "A box without a size is 200x80. What a frame holds is indented under it.",
     "n1 note at 0,0 size 100x50",
     "f2 frame at 0,0 size 100x50",
@@ -197,7 +197,7 @@ it("lists what a frame holds under it, things then arrows, and the rest in the b
 
 it("leaves out only a box's usual size, and says what it left out only where it did", () => {
   const read = (...things: string[]) =>
-    outline(boardOf(texts(...things)), "Sizes", [])
+    outline(boardOf(texts(...things)), { id: "b9", title: "Sizes" }, [])
       ?.split("\n")
       .slice(2);
   expect(read(thing({ ...usual, id: "b1" }))).toEqual([
@@ -251,7 +251,7 @@ it("pages through a frame, its line first on each page that goes on inside it", 
   let pages = 0;
   let from: string | undefined;
   do {
-    const text = outline(board, "Big", [], from) as string;
+    const text = outline(board, { id: "b9", title: "Big" }, [], from) as string;
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(OUTLINE_BYTES + 200);
     const lines = text.split("\n");
     const start = from ? 1 : 2;
@@ -266,7 +266,7 @@ it("pages through a frame, its line first on each page that goes on inside it", 
     "n1",
   ]);
   // Going on from outside a frame repeats none.
-  expect(outline(board, "Big", [], "n1")?.split("\n").slice(1)).toEqual([
+  expect(outline(board, { id: "b9", title: "Big" }, [], "n1")?.split("\n").slice(1)).toEqual([
     head,
     "n1 note at 0,0 size 100x50",
   ]);
@@ -282,7 +282,7 @@ it("names each thing by the shortest start of its id no other has, all of it whe
       thing({ id: "wxyz9999", type: "rectangle", isDeleted: true }),
     ),
   );
-  const lines = (outline(board, "Ids", ["abcdefxy"]) as string).split("\n");
+  const lines = (outline(board, { id: "b3", title: "Ids" }, ["abcdefxy"]) as string).split("\n");
   expect(lines[1]).toBe("Selected: abcdefx");
   expect(lines.slice(2).map((line) => line.split(" ")[0])).toEqual([
     "abcd",
@@ -307,7 +307,7 @@ it("says a thing's colours by the names edit takes, and nothing for a new thing'
       [100, 50],
     ];
     const one = thing({ id: "it", type, backgroundColor, strokeColor, points, containerId: null });
-    return outline(boardOf(texts(one)), "Colours", [])
+    return outline(boardOf(texts(one)), { id: "b4", title: "Colours" }, [])
       ?.split("\n")[2]
       ?.replace(/^it \w+ (at 0,0 size 100x50|\(0,0\) -> \(100,50\))/, "");
   };

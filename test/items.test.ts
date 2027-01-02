@@ -250,10 +250,14 @@ it.effect("an arrow attaches to a tile and follows it as it moves", () =>
     });
     expect(things[term]?.boundElements).toContainEqual({ id: arrow, type: "arrow" });
     expect(yield* outline(board)).toContain(`${arrow} arrow ${plan} -> ${term}`);
-    yield* quark.agent.call(Things.move, {
+    yield* quark.agent.call(Things.edit, {
       board: board.board,
-      thing: term,
-      at: { x: 600, y: 400 },
+      changes: [
+        {
+          thing: term,
+          at: { x: 600, y: 400 },
+        },
+      ],
     });
     things = yield* stored(board);
     const now = things[arrow] as Stored & { points: [number, number][] };
@@ -276,21 +280,28 @@ it.effect("a tile is moved, sized and removed, and never turned, written on or c
       arrows: [{ from: plan, to: "term" }],
     });
     const term = made.term as string;
-    const call = { board: board.board, thing: term };
-    expect(yield* quark.agent.describe(Things.move, { ...call, at: { x: 0, y: 300 } })).toBe(
-      "Move Home",
-    );
     expect(
-      yield* quark.agent.call(Things.move, {
-        ...call,
-        at: { x: 0, y: 300 },
-        size: { w: 800, h: 500 },
+      yield* quark.agent.describe(Things.edit, {
+        board: board.board,
+        changes: [{ thing: term, at: { x: 0, y: 300 } }],
+      }),
+    ).toBe("Move Home");
+    expect(
+      yield* quark.agent.call(Things.edit, {
+        board: board.board,
+        changes: [{ thing: term, at: { x: 0, y: 300 }, size: { w: 800, h: 500 } }],
       }),
     ).toBe(`${term} item "Home" (terminal-session of Terminal) at 0,300 size 800x500`);
     const before = yield* stored(board);
     const refused = (edit: { text?: string; fontSize?: 28; fill?: string; stroke?: string }) =>
-      Effect.flip(quark.agent.call(Things.edit, { ...call, ...edit }));
-    expect(yield* Effect.flip(quark.agent.call(Things.move, { ...call, angle: 1 }))).toMatchObject({
+      Effect.flip(
+        quark.agent.call(Things.edit, { board: board.board, changes: [{ thing: term, ...edit }] }),
+      );
+    expect(
+      yield* Effect.flip(
+        quark.agent.call(Things.edit, { board: board.board, changes: [{ thing: term, angle: 1 }] }),
+      ),
+    ).toMatchObject({
       _tag: "DOES_NOT_TURN",
     });
     expect(yield* refused({ text: "Logs" })).toMatchObject({ _tag: "TAKES_NO_TEXT" });

@@ -20,25 +20,26 @@ import {
   type Board,
   boardOf,
   type Change,
+  changing,
   type Erasure,
-  editing,
   erasing,
   erasure,
   inRegion,
   measuring,
-  moving,
   type Placing,
   regionOf,
   shortOf,
   thingOn,
 } from "./making.js";
-import { lineOf, nameOf, outline } from "./outline.js";
+import { lineOf, nameOf, OUTLINE_BYTES, outline } from "./outline.js";
 import type { PageAsks } from "./page.js";
 import type { openScenes, Writer } from "./scenes.js";
 import {
   BoardNotOpen,
   type NewArrow,
   type NewThing,
+  OneBoardNeeded,
+  type OneChange,
   type RawElement,
   THING_MAX,
   ThingGone,
@@ -69,8 +70,11 @@ const storedOf = (made: readonly ExcalidrawElement[]): Thing[] | undefined => {
  * line not measured whole after it is made with that line's words' measures
  * summed, a fraction of a pixel from the page's. */
 const ASKS = 3;
-/** The picture's longer side at most, in pixels, and the most it enlarges. */
+/** The picture's longer side at most, in pixels. An agent pays by the pixel
+ * and reads the board's words at their own size, so only a small region is
+ * enlarged: until it is `LOOK_SMALL` long, or `LOOK_ZOOM` times its size. */
 const LOOK_PIXELS = 1600;
+const LOOK_SMALL = 800;
 const LOOK_ZOOM = 2;
 /** Room around the things looked at. */
 const LOOK_MARGIN = 40;
@@ -82,12 +86,21 @@ export const thingsOf = (
   write: Writer,
   page: PageAsks,
 ) => {
-  /** The board's name and things as stored now: what a handler and a
+  /** The board's id, name and things as stored now: what a handler and a
    * describer both read. */
   const read = (board: string) =>
     Effect.gen(function* () {
-      const { title } = yield* boards.boardOf(board);
-      return { title, board: boardOf(yield* Effect.sync(() => store.texts(board))) };
+      const { id, title } = yield* boards.named(board);
+      return { id, title, board: boardOf(yield* Effect.sync(() => store.texts(id))) };
+    });
+
+  /** What `add` draws on: a board as `read`, or an empty one not made yet,
+   * which has no id. */
+  const drawnOn = (board: string | undefined, title: string | undefined) =>
+    Effect.gen(function* () {
+      if (board !== undefined && title === undefined) return yield* read(board);
+      if (board !== undefined || title === undefined) return yield* new OneBoardNeeded();
+      return { id: undefined, title: title.trim(), board: boardOf({}) };
     });
 
   /** The change made with its text measured by the page: a round that met a
@@ -122,17 +135,10 @@ export const thingsOf = (
       return change.answer;
     });
 
-  const handlers = {
-    outline: Effect.fn(function* ({ board, from }) {
-      const { title, board: things } = yield* read(board);
-      const scene = open.get(board);
-      const selected = scene ? (yield* scene.state.get).selected : [];
-      const text = outline(things, title, selected, from);
-      if (text === undefined) return yield* new ThingGone({ thing: from ?? "" });
-      return text;
-    }),
-    look: Effect.fn(function* ({ board, things: ids }) {
-      const { title, board: things } = yield* read(board);
+  /** Attaches a picture of the board, or of the region around `ids`, to the
+   * call's answer; answers what it shows. */
+  const pictured = (title: string, things: Board, ids?: readonly string[]) =>
+    Effect.gen(function* () {
       const found = regionOf(things, ids);
       if (Result.isFailure(found)) return yield* found.failure;
       if (!found.success) return `${title} is empty.`;
@@ -143,23 +149,55 @@ export const thingsOf = (
         w: w + LOOK_MARGIN * 2,
         h: h + LOOK_MARGIN * 2,
       };
-      const scale = Math.min(LOOK_ZOOM, LOOK_PIXELS / Math.max(region.w, region.h));
+      const long = Math.max(region.w, region.h);
+      const scale = Math.min(LOOK_ZOOM, Math.max(LOOK_SMALL / long, 1), LOOK_PIXELS / long);
       const drawn = inRegion(things, region).map((element) => JSON.stringify(element));
       const png = yield* page.draw(drawn, region, scale);
       yield* Call.attach({ image: png, mimeType: "image/png" });
       const at = `${Math.round(region.x)},${Math.round(region.y)} to ${Math.round(region.x + region.w)},${Math.round(region.y + region.h)}`;
       const small = scale < 0.5 ? " Name things to look closer." : "";
       return `${title}, ${at}, drawn at ${Math.round(scale * 100)}%.${small}`;
+    });
+
+  /** What a change already written did, pictured: the region around `ids`,
+   * what the call made or named. The change stands whether or not the page
+   * draws it, so this never fails: it says why there is no picture. */
+  const changePictured = (title: string, after: Board, ids: readonly string[]) => {
+    const left = ids.filter((id) => after.byId.has(id));
+    if (!left.length) return Effect.succeed("No picture: nothing of it is left on the board.");
+    const none = Effect.succeed(
+      "The change is made, but Matter's window drew no picture of it. Don't repeat it: `matter_draw_look` can try again.",
+    );
+    return pictured(title, after, left).pipe(
+      Effect.catch(() => none),
+      Effect.catchDefect((defect) =>
+        Effect.andThen(Effect.logError("A change's picture failed", defect), none),
+      ),
+    );
+  };
+
+  const handlers = {
+    outline: Effect.fn(function* ({ board, from }) {
+      const { id, title, board: things } = yield* read(board);
+      const scene = open.get(id);
+      const selected = scene ? (yield* scene.state.get).selected : [];
+      const text = outline(things, { id, title }, selected, from);
+      if (text === undefined) return yield* new ThingGone({ thing: from ?? "" });
+      return text;
+    }),
+    look: Effect.fn(function* ({ board, things: ids }) {
+      const { title, board: things } = yield* read(board);
+      return yield* pictured(title, things, ids);
     }),
     show: Effect.fn(function* ({ board, things: ids }) {
-      const { title, board: things } = yield* read(board);
+      const { id: on, title, board: things } = yield* read(board);
       const named: string[] = [];
       for (const id of ids ?? []) {
         const thing = thingOn(things, id);
         if (!thing) return yield* new ThingGone({ thing: id });
         named.push(thing.id);
       }
-      const scene = open.get(board);
+      const scene = open.get(on);
       if (!scene) return yield* new BoardNotOpen();
       yield* scene.state.change((draft) => {
         draft.shown = { things: named, asks: draft.shown.asks + 1 };
@@ -168,43 +206,59 @@ export const thingsOf = (
         ? `The window of ${title} went to ${counted(ids.length, THINGS)}.`
         : `The window of ${title} shows all of it.`;
     }),
-    add: Effect.fn(function* ({ board, things, arrows, elements }) {
+    add: Effect.fn(function* ({ board, title, things, arrows, elements, look }) {
       // Each live item named first, as Matter stamps it and its owner
       // describes it now; its failure is Matter's, passed on as it is.
       const placing: Placing[] = [];
       for (const thing of things ?? [])
         placing.push("item" in thing ? { ...thing, item: yield* Gluons.named(thing.item) } : thing);
-      const { board: before } = yield* read(board);
+      const on = yield* drawnOn(board, title);
       const change = yield* measured((env) =>
-        adding(before, { things: placing, arrows, elements }, env),
+        adding(on.board, { things: placing, arrows, elements }, env),
       );
-      const answer = yield* commit(board, change);
       const short = (id: string) => shortOf(change.after, id);
-      return {
-        made: Object.fromEntries(Object.entries(answer.made).map(([ref, id]) => [ref, short(id)])),
-        arrows: answer.arrows.map(short),
-        elements: answer.elements.map(short),
-      };
-    }),
-    edit: Effect.fn(function* ({ board, ...input }) {
-      const { board: before } = yield* read(board);
-      const change = yield* measured((env) => editing(before, input, env));
-      yield* commit(board, change);
-      return answerOf(change);
-    }),
-    move: Effect.fn(function* ({ board, thing, at, near, size, angle }) {
-      const { board: before } = yield* read(board);
-      const change = yield* measured((env) =>
-        moving(before, { thing, at, near, size, angle }, env),
+      const told = ({ made, arrows, elements }: typeof change.answer) => ({
+        made: Object.fromEntries(Object.entries(made).map(([ref, id]) => [ref, short(id)])),
+        arrows: arrows.map(short),
+        elements: elements.map(short),
+      });
+      const { made, arrows: joined, elements: drawn } = change.answer;
+      const ids = [...Object.values(made), ...joined, ...drawn];
+      const withPicture = <A extends object>(answer: A) =>
+        look
+          ? Effect.map(changePictured(on.title, change.after, ids), (picture) => ({
+              ...answer,
+              picture,
+            }))
+          : Effect.succeed(answer);
+      if (on.id !== undefined) return yield* withPicture(told(yield* commit(on.id, change)));
+      // The board and what is drawn on it, or neither.
+      if (!storedOf(change.things)) return yield* new ThingTooLarge();
+      const answer = yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const made = yield* boards.handlers.create({ title: on.title });
+          const answer = yield* Effect.onError(commit(made.id, change), () =>
+            Effect.ignore(boards.deleted(made.id, made.title), { log: true }),
+          );
+          return { board: made.id, ...told(answer) };
+        }),
       );
-      yield* commit(board, change);
-      return answerOf(change);
+      return yield* withPicture(answer);
+    }),
+    edit: Effect.fn(function* ({ board, changes, look }) {
+      const { id, title, board: before } = yield* read(board);
+      const change = yield* measured((env) => changing(before, changes, env));
+      yield* commit(id, change);
+      const answer = answerOf(change);
+      return look
+        ? `${answer}\n${yield* changePictured(title, change.after, change.answer)}`
+        : answer;
     }),
     erase: Effect.fn(function* ({ board, things }) {
-      const { board: before } = yield* read(board);
+      const { id, board: before } = yield* read(board);
       const change = erasing(before, things);
       if (Result.isFailure(change)) return yield* change.failure;
-      return `Removed ${takenOf(yield* commit(board, change.success)).count}.`;
+      return `Removed ${takenOf(yield* commit(id, change.success)).count}.`;
     }),
   } satisfies Handlers<typeof Things, Call | GluonChanges | GluonNames | State>;
 
@@ -212,33 +266,19 @@ export const thingsOf = (
    * and what it acts on. None when what it names isn't there: the approval
    * then says the tool's title, and the call is refused. */
   const describe = {
-    add: ({ board, things, arrows, elements }) =>
-      Effect.map(read(board), ({ title, board: on }) =>
-        addLine(title, things ?? [], arrows ?? [], elements ?? [], on),
+    add: ({ board, title, things, arrows, elements }) =>
+      Effect.map(drawnOn(board, title), (on) =>
+        addLine(on, things ?? [], arrows ?? [], elements ?? []),
       ),
-    edit: ({ board, thing, text, stroke, fill, fontSize, textAlign }) =>
-      Effect.map(read(board), ({ board: things }) => {
-        const found = thingOn(things, thing);
-        if (!found) return undefined;
-        const name = nameOf(found, things);
-        const colour = [fill, stroke].filter((each) => each !== undefined).join(" and ");
-        const words = text?.trim();
-        const styled = fontSize !== undefined || textAlign !== undefined;
-        if (words === undefined && !colour && styled) return callLine`Restyle the words on ${name}`;
-        if (words === undefined) return colour ? callLine`Colour ${name} ${colour}` : undefined;
-        if (!words)
-          return colour ? callLine`Clear ${name} and colour it ${colour}` : callLine`Clear ${name}`;
-        return colour
-          ? callLine`Write ${words} on ${name} and colour it ${colour}`
-          : callLine`Write ${words} on ${name}`;
-      }),
-    move: ({ board, thing, at, near, size }) =>
-      Effect.map(read(board), ({ board: things }) => {
-        const found = thingOn(things, thing);
-        if (!found) return undefined;
-        const name = nameOf(found, things);
-        if (at || near) return callLine`Move ${name}`;
-        return size ? callLine`Resize ${name}` : callLine`Turn ${name}`;
+    edit: ({ board, changes }) =>
+      Effect.map(read(board), ({ title, board: things }) => {
+        const named = new Set(changes.map(({ thing }) => thingOn(things, thing)));
+        const [one] = named;
+        const [change] = changes;
+        if (named.has(undefined) || !one || !change) return undefined;
+        if (named.size > 1) return said([`Change ${counted(named.size, THINGS)} on `, ""], title);
+        const name = nameOf(one, things);
+        return changes.length > 1 ? callLine`Change ${name}` : changeLine(change, name);
       }),
     show: ({ board, things: ids }) =>
       Effect.map(read(board), ({ title, board: things }) => {
@@ -268,10 +308,39 @@ export const thingsOf = (
 /** What `Gluons.named` needs, which the kit doesn't export by name. */
 type GluonNames = Effect.Services<ReturnType<typeof Gluons.named>>;
 
-/** A changed thing's line in the outline, as it is now. */
-const answerOf = (change: Change<string>) => {
-  const thing = change.after.byId.get(change.answer);
-  return thing ? lineOf(thing, change.after) : "Removed: it had no text left.";
+/** Each change's thing as its outline line, as it is now, in the order given.
+ * Past what an answer holds it stops at a whole line and says so. */
+const answerOf = ({ answer, after }: Change<readonly string[]>) => {
+  const lines: string[] = [];
+  let bytes = 0;
+  for (const id of answer) {
+    const thing = after.byId.get(id);
+    const line = thing ? lineOf(thing, after) : "Removed: it had no text left.";
+    bytes += Buffer.byteLength(line) + 1;
+    if (bytes > OUTLINE_BYTES)
+      return [...lines, "All changes were made: read the outline for the rest."].join("\n");
+    lines.push(line);
+  }
+  return lines.join("\n");
+};
+
+/** One change's line: what it does to the thing's words and colour, or else
+ * to its place. */
+const changeLine = (change: OneChange, name: string) => {
+  const { text, stroke, fill, fontSize, textAlign, at, near, size } = change;
+  const colour = [fill, stroke].filter((each) => each !== undefined).join(" and ");
+  const words = text?.trim();
+  if (words)
+    return colour
+      ? callLine`Write ${words} on ${name} and colour it ${colour}`
+      : callLine`Write ${words} on ${name}`;
+  if (words !== undefined)
+    return colour ? callLine`Clear ${name} and colour it ${colour}` : callLine`Clear ${name}`;
+  if (colour) return callLine`Colour ${name} ${colour}`;
+  if (fontSize !== undefined || textAlign !== undefined)
+    return callLine`Restyle the words on ${name}`;
+  if (at || near) return callLine`Move ${name}`;
+  return size ? callLine`Resize ${name}` : callLine`Turn ${name}`;
 };
 
 /** `callLine` over words made as it runs: `parts` around the names, as a
@@ -327,14 +396,15 @@ const NOUNS = new Map<string, readonly [string, string]>([
  * never by their titles, which only Matter knows, and only once the call
  * runs; a label written alone on a thing already there is said with its
  * words ("Write Unexpected on API"). A label of a thing the call adds is
- * part of that thing. */
+ * part of that thing. A board the call makes, without an id yet, is said as
+ * new ("Add 3 boxes to a new board, Launch plan"). */
 const addLine = (
-  title: string,
+  { id, title, board }: { readonly id: string | undefined; title: string; board: Board },
   things: readonly NewThing[],
   arrows: readonly NewArrow[],
   elements: readonly RawElement[],
-  board: Board,
 ) => {
+  const isNew = id === undefined;
   const counts = new Map<readonly [string, string], number>();
   const count = (type: unknown) => {
     const noun = (typeof type === "string" && NOUNS.get(type)) || THINGS;
@@ -356,10 +426,11 @@ const addLine = (
     return there && words ? callLine`Write ${words} on ${nameOf(there, board)}` : undefined;
   }
   for (const _ of writes) count("label");
-  if (!counts.size) return undefined;
+  if (!counts.size) return isNew ? callLine`Make an empty board, ${title}` : undefined;
+  const to = isNew ? "a new board, " : "";
   const what = [...counts].map(([noun, many]) => counted(many, noun));
   const items = counts.get(ITEMS);
   if (items !== undefined && counts.size === 1)
-    return said([`Put ${counted(items, ITEMS)} on `, ""], title);
-  return said([`Add ${listed(what)} to `, ""], title);
+    return said([`Put ${counted(items, ITEMS)} on ${to}`, ""], title);
+  return said([`Add ${listed(what)} to ${to}`, ""], title);
 };

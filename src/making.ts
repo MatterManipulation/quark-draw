@@ -81,7 +81,7 @@ import * as Result from "effect/Result";
 import * as LiveItems from "../ui/live-items.js";
 import { tileFor } from "../ui/live-tile.js";
 import { type Drawing, drawingOf, roundnessOf } from "./elements.js";
-import type { At, Kind, NewArrow, NewItem, NewShape, RawElement } from "./service.js";
+import type { At, Kind, NewArrow, NewItem, NewShape, OneChange, RawElement } from "./service.js";
 import {
   COLORS,
   DoesNotTurn,
@@ -350,21 +350,30 @@ const boxOf = (element: ExcalidrawElement): Box => ({
 const overlaps = (a: Box, b: Box, gap: number) =>
   a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
-/** What of `elements` a placed thing must stay clear of: not labels or
- * arrows, which go around them, nor frames, which hold things. */
-const obstacles = (elements: readonly Element[], apart: ReadonlySet<string>, looked: Looked) =>
+/** What a placed thing may have to stay clear of. A frame holds things, so
+ * only another frame, or what goes to free space, stays clear of one. */
+interface Obstacle extends Box {
+  readonly frame: boolean;
+}
+/** The obstacles among `elements`: not labels or arrows, which go around them. */
+const obstacles = (
+  elements: readonly Element[],
+  apart: ReadonlySet<string>,
+  looked: Looked,
+): Obstacle[] =>
   elements
     .filter(
       (element) =>
-        !apart.has(element.id) &&
-        !isBoundToContainer(element) &&
-        !isLinearElement(element) &&
-        !isFrameLikeElement(element),
+        !apart.has(element.id) && !isBoundToContainer(element) && !isLinearElement(element),
     )
     .map((element) => {
       looked.add(element.id);
-      return boxOf(element);
+      return { ...boxOf(element), frame: isFrameLikeElement(element) };
     });
+
+/** What `thing` stays clear of beside another: a frame only if it is one. */
+const clearBeside = (thing: Element, all: readonly Obstacle[]) =>
+  isFrameLikeElement(thing) ? all : all.filter(({ frame }) => !frame);
 
 /** Where `size` goes on `side` of `of`: beside it, centred on it, then on
  * along that side to the first place clear of everything else. */
@@ -668,6 +677,12 @@ const arrowBetween = (
   return text ? [arrow, label(arrow, text, scene, env, { fontSize })] : [arrow];
 };
 
+/** Why an arrow, named by `where`, can't end at `thing`. */
+const doesNotBind = (where: string, thing: Element) =>
+  new ElementMalformed({
+    problem: `${where}: an arrow doesn't bind to ${thing.type === "arrow" ? "an" : "a"} ${thing.type}. End one beside it instead, as an element with no binding there.`,
+  });
+
 /** `arrow` bound at both ends, as a person draws one between two things. */
 const joinEnds = (
   scene: Scene,
@@ -811,7 +826,7 @@ export const adding = (
     const at = spec.at
       ? cornerOf(scene, thing, spec.at)
       : near && of
-        ? beside(boxOf(of), near.side, size, clear())
+        ? beside(boxOf(of), near.side, size, clearBeside(thing, clear()))
         : freeSpot(clear());
     shift(scene, thing, at.x - thing.x, at.y - thing.y);
     placed.add(spec.ref);
@@ -842,10 +857,7 @@ export const adding = (
       if (Result.isFailure(found)) return Result.fail(found.failure);
       const thing = found.success;
       looked.add(thing.id);
-      if (!isBindableElement(thing))
-        return Result.fail(
-          new ElementMalformed({ problem: `${where}: an arrow doesn't bind to a ${thing.type}.` }),
-        );
+      if (!isBindableElement(thing)) return Result.fail(doesNotBind(where, thing));
       bindBindingElement(
         element as NonDeleted<ExcalidrawArrowElement>,
         thing as NonDeleted<ExcalidrawBindableElement>,
@@ -866,16 +878,17 @@ export const adding = (
     const done = drawText(each, find, scene, env);
     if (Result.isFailure(done)) return Result.fail(done.failure);
   }
-  // Both ends of every arrow are read, whether or not they hold it: where
-  // an end lies places the arrow.
   const joined: { line: ReturnType<typeof arrowBetween>; from: Element; to: Element }[] = [];
-  for (const arrow of input.arrows ?? []) {
+  for (const [index, arrow] of (input.arrows ?? []).entries()) {
     const from = find(arrow.from);
     if (Result.isFailure(from)) return Result.fail(from.failure);
     const to = find(arrow.to);
     if (Result.isFailure(to)) return Result.fail(to.failure);
-    looked.add(from.success.id);
-    looked.add(to.success.id);
+    for (const end of [from.success, to.success])
+      if (!isBindableElement(end))
+        return Result.fail(
+          doesNotBind(`Arrow ${index + 1} ("${arrow.from}" to "${arrow.to}")`, end),
+        );
     joined.push({
       line: arrowBetween(scene, from.success, to.success, arrow, env),
       from: from.success,
@@ -970,9 +983,9 @@ const recolour = (
   // A live item's owner draws it: its tile takes no colour.
   const live = isLiveEmbed(thing);
   if (input.fill !== undefined && (live || !hasBackground(thing.type)))
-    return Result.fail(new TakesNoColor({ part: "fill" }));
+    return Result.fail(new TakesNoColor({ thing: thing.id, part: "fill" }));
   if (input.stroke !== undefined && (live || !hasStrokeColor(thing.type)))
-    return Result.fail(new TakesNoColor({ part: "stroke" }));
+    return Result.fail(new TakesNoColor({ thing: thing.id, part: "stroke" }));
   const map = scene.getNonDeletedElementsMap();
   if (input.fill !== undefined) {
     const color = fillOf(input.fill);
@@ -1011,7 +1024,7 @@ const restyle = (
   const text = container
     ? !isFrameLikeElement(container) && getBoundTextElement(container, map)
     : (thing as ExcalidrawTextElement);
-  if (!text || text.isDeleted) return Result.fail(new TakesNoText());
+  if (!text || text.isDeleted) return Result.fail(new TakesNoText({ thing: thing.id }));
   const was = { ...text };
   scene.mutateElement(text, {
     ...(style.fontSize === undefined ? {} : getBaseFontSizeUpdate(text, style.fontSize, map)),
@@ -1038,36 +1051,56 @@ const restyle = (
   return Result.void;
 };
 
-/** `edit`: the thing's text replaced, measured and wrapped as typed; its shape
- * grows to fit and its arrows follow. An empty text takes a label off, and
- * takes a text away, as the editor does. A size or alignment given sets its
- * words', and a colour given recolours it. Answers the thing's id. */
-export const editing = (
+/** `edit`: each change made in the order given on one copy of the board, so a
+ * later one sees what an earlier one did: a thing's colour, words and their
+ * style, then its size, place and turn. The first that can't be made refuses
+ * them all. Answers each change's thing, by its id. */
+export const changing = (
   board: Board,
-  input: Style & {
-    readonly thing: string;
-    readonly text?: string | undefined;
-    readonly stroke?: string | undefined;
-    readonly fill?: string | undefined;
-  },
+  changes: readonly OneChange[],
   env: RenderEnvironment,
-): Result.Result<Change<string>, ThingGone | TakesNoText | TakesNoColor> => {
+): Result.Result<Change<string[]>, ThingGone | TakesNoText | TakesNoColor | DoesNotTurn> => {
   const scene = sceneOf(board);
-  const found = lookup(board, scene, input.thing);
-  if (Result.isFailure(found)) return Result.fail(found.failure);
-  const thing = found.success;
+  const looked: Looked = new Set();
+  const changed: string[] = [];
+  for (const change of changes) {
+    const found = lookup(board, scene, change.thing);
+    if (Result.isFailure(found)) return Result.fail(found.failure);
+    const thing = found.success;
+    const edited = editing(scene, thing, change, env);
+    if (Result.isFailure(edited)) return Result.fail(edited.failure);
+    const moved = moving(board, scene, thing, change, looked, env);
+    if (Result.isFailure(moved)) return Result.fail(moved.failure);
+    changed.push(thing.id);
+  }
+  return Result.succeed(changeOf(board, scene, changed, looked));
+};
+
+/** The thing's text replaced, measured and wrapped as typed; its shape grows
+ * to fit and its arrows follow. An empty text takes a label off, and takes a
+ * text away, as the editor does. A size or alignment given sets its words',
+ * and a colour given recolours it. */
+const editing = (
+  scene: Scene,
+  thing: Element,
+  input: OneChange,
+  env: RenderEnvironment,
+): Result.Result<void, TakesNoText | TakesNoColor> => {
   const coloured = recolour(scene, thing, input);
-  if (Result.isFailure(coloured)) return Result.fail(coloured.failure);
+  if (Result.isFailure(coloured)) return coloured;
   if (input.text !== undefined) {
     const written = write(scene, thing, input.text, env);
-    if (Result.isFailure(written)) return Result.fail(written.failure);
+    if (Result.isFailure(written)) return written;
   }
-  if (input.fontSize !== undefined || input.textAlign !== undefined) {
-    const styled = restyle(scene, thing, input, env);
-    if (Result.isFailure(styled)) return Result.fail(styled.failure);
-  }
-  return Result.succeed(changeOf(board, scene, thing.id));
+  return input.fontSize === undefined && input.textAlign === undefined
+    ? Result.void
+    : restyle(scene, thing, input, env);
 };
+
+/** Takes what was just deleted out of the scene's lists of things not
+ * deleted, which are made only when its things are replaced. */
+const settle = (scene: Scene) =>
+  scene.replaceAllElements(scene.getElementsIncludingDeleted(), { skipValidation: true });
 
 /** `thing`'s words replaced by `words`, as `edit` takes them. */
 const write = (
@@ -1086,6 +1119,7 @@ const write = (
         scene.getElementsIncludingDeleted().filter((element) => !element.isDeleted),
         [thing],
       );
+      settle(scene);
     } else {
       scene.mutateElement(thing, { text, originalText: text });
       redrawTextBoundingBox(thing, null, scene, env);
@@ -1098,7 +1132,7 @@ const write = (
     (isLinearElement(thing) && !isArrowElement(thing)) ||
     isIframeLikeElement(thing)
   )
-    return Result.fail(new TakesNoText());
+    return Result.fail(new TakesNoText({ thing: thing.id }));
   else {
     const map = scene.getNonDeletedElementsMap();
     const old = getBoundTextElement(thing, map);
@@ -1108,6 +1142,7 @@ const write = (
         scene.mutateElement(thing, {
           boundElements: (thing.boundElements ?? []).filter(({ id }) => id !== old.id),
         });
+        settle(scene);
       }
     } else if (old) {
       scene.mutateElement(old, { text, originalText: text });
@@ -1126,32 +1161,28 @@ const write = (
   return Result.void;
 };
 
-/** `move`: the thing resized, placed at `at` or beside another, then turned
- * to `angle`; its label, a frame's things and the arrows bound to them
- * follow, and it joins the frame that wholly holds it. An arrow moved,
- * resized or turned on its own lets go of what it joined, as one a person
- * drags, resizes or turns. Answers the thing's id. */
-export const moving = (
+/** The thing resized, placed at `at` or beside another, then turned to
+ * `angle`; its label, a frame's things and the arrows bound to them follow,
+ * and it joins the frame that wholly holds it. An arrow moved, resized or
+ * turned on its own lets go of what it joined, as one a person drags,
+ * resizes or turns. */
+const moving = (
   board: Board,
-  input: {
-    readonly thing: string;
-    readonly at?: At | undefined;
-    readonly near?: { readonly of: string; readonly side: Side } | undefined;
-    readonly size?: { readonly w: number; readonly h: number } | undefined;
-    readonly angle?: number | undefined;
-  },
+  scene: Scene,
+  thing: Element,
+  input: OneChange,
+  looked: Looked,
   env: RenderEnvironment,
-): Result.Result<Change<string>, ThingGone | DoesNotTurn> => {
-  const scene = sceneOf(board);
-  const found = lookup(board, scene, input.thing);
-  if (Result.isFailure(found)) return Result.fail(found.failure);
-  const thing = found.success;
-  if (input.angle !== undefined && !canRotateElement(thing)) return Result.fail(new DoesNotTurn());
+): Result.Result<void, ThingGone | DoesNotTurn> => {
+  if (!input.at && !input.near && !input.size && input.angle === undefined) return Result.void;
+  // Its words were taken away by the same change.
+  if (thing.isDeleted) return Result.fail(new ThingGone({ thing: thing.id }));
+  if (input.angle !== undefined && !canRotateElement(thing))
+    return Result.fail(new DoesNotTurn({ thing: thing.id }));
   const of = input.near ? lookup(board, scene, input.near.of) : undefined;
   if (of && Result.isFailure(of)) return Result.fail(of.failure);
   const map = () => scene.getNonDeletedElementsMap();
   const moved = new Set<Element>([thing]);
-  const looked: Looked = new Set();
   if (input.size) {
     const { w, h } = input.size;
     if (isTextElement(thing)) {
@@ -1165,8 +1196,8 @@ export const moving = (
         w,
         h,
         thing as NonDeleted<ExcalidrawElement>,
-        board.byId.get(thing.id) as NonDeleted<ExcalidrawElement>,
-        board.byId,
+        structuredClone(thing) as NonDeleted<ExcalidrawElement>,
+        map(),
         scene,
         "se",
         { renderEnvironment: env },
@@ -1197,7 +1228,7 @@ export const moving = (
           boxOf((of as Result.Success<Element, never>).success),
           (input.near as { side: Side }).side,
           { w: thing.width, h: thing.height },
-          obstacles(scene.getNonDeletedElements(), held, looked),
+          clearBeside(thing, obstacles(scene.getNonDeletedElements(), held, looked)),
         );
     for (const each of shift(scene, thing, at.x - thing.x, at.y - thing.y)) moved.add(each);
     if (isArrowElement(thing))
@@ -1223,7 +1254,7 @@ export const moving = (
         looked,
       );
   } else reframe(scene, [thing], looked);
-  return Result.succeed(changeOf(board, scene, thing.id, looked));
+  return Result.void;
 };
 
 /** What removing `ids` takes: the things, what removed frames hold, every
