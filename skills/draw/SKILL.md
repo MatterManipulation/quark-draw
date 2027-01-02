@@ -11,7 +11,7 @@ A board is shared: the person sees each change as you make it, and moves and fix
 
 **Act in a few calls.** One `matter_draw_add` takes up to 200 each of `things`, `arrows` and `elements`: draw a whole board in a call or two.
 
-**Place with intent.** Give `at` when the layout matters, with `"center": true` for a title or caption, as you can't measure text. Leave `size` out unless asked: a box is 200x80, an ellipse 220x100, a diamond 240x120, a note 250x250 and a frame 480x320, and shapes grow taller to fit their text (a diamond with five words to 170 or 220).
+**Place with intent.** When you make room, move all that lies beyond it, notes beside it too. Give `at` when the layout matters, with `"center": true` for a title or caption, as you can't measure text. Leave `size` out unless asked: a box is 200x80, an ellipse 220x100, a diamond 240x120, a note 250x250 and a frame 480x320, and shapes grow taller to fit their text (a diamond with five words to 170 or 220).
 
 **Taste.**
 - Short labels: a few words per box. Put longer thoughts on notes.
@@ -19,7 +19,7 @@ A board is shared: the person sees each change as you make it, and moves and fix
 - Use frames for groups. A frame holds what lies wholly inside it once the call's things are placed, and moving it moves its things.
 - Colour should mean something (one colour per kind of thing), not decorate.
 
-**Look when layout matters.** `matter_draw_look` after arranging several things, or when the person talks about how the board looks.
+**Look when layout matters.** `matter_draw_look` after arranging several things, not before (the outline has every place and size), or when the person talks about how the board looks.
 
 **Show the person what you mean.** `matter_draw_show` needs the board open: `matter_window_open` with quark `draw`, view `board`, params `{id}`. `look` draws a live item as a named box; `matter_screenshot` after `show` pictures it as the person sees it.
 
